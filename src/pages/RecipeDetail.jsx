@@ -1,0 +1,182 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, Check, Clock, Heart, ShoppingBasket, Users, X } from 'lucide-react'
+import { api } from '../lib/api'
+import { useAuth } from '../lib/auth'
+import { STAPLES, ingredientById } from '../lib/data'
+import { dietConflicts, rankRecipes } from '../lib/ranker'
+import { ExpiryBadge, Modal, Toast } from '../components/ui'
+
+export default function RecipeDetail() {
+  const { id } = useParams()
+  const nav = useNavigate()
+  const { user } = useAuth()
+  const [recipe, setRecipe] = useState(null)
+  const [inv, setInv] = useState([])
+  const [favs, setFavs] = useState([])
+  const [confirm, setConfirm] = useState(false)
+  const [toast, setToast] = useState('')
+
+  const load = () =>
+    Promise.all([api.recipe(id), api.inventory(), api.favourites()]).then(([r, i, f]) => {
+      setRecipe(r)
+      setInv(i)
+      setFavs(f)
+    })
+  useEffect(() => {
+    load()
+  }, [id])
+
+  if (recipe === null) return <div className="card h-96 animate-pulse" />
+
+  const ranked = rankRecipes([recipe], inv, { prefs: [] })[0]
+  const have = new Set(ranked?.have || [])
+  const missing = recipe.ingredients.filter(([iid]) => !have.has(iid)).map(([iid]) => iid)
+  const conflicts = dietConflicts(recipe, user.prefs.diet)
+  const fav = favs.includes(recipe.id)
+  const itemFor = (iid) => inv.filter((i) => i.ingredientId === iid).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))[0]
+
+  return (
+    <div>
+      <button onClick={() => nav(-1)} className="btn-ghost -ml-3 mb-4">
+        <ArrowLeft size={16} /> Back
+      </button>
+
+      <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr] lg:grid-rows-[auto_1fr]">
+        <div className="lg:col-start-1 lg:row-start-1">
+          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{recipe.cuisine}</div>
+          <h1 className="mt-1 text-3xl font-extrabold text-leaf-900 sm:text-4xl">{recipe.title}</h1>
+          <div className="mt-3 flex flex-wrap gap-4 text-sm text-ink-soft">
+            <span className="inline-flex items-center gap-1.5"><Clock size={15} /> {recipe.time} min</span>
+            <span className="inline-flex items-center gap-1.5"><Users size={15} /> Serves {recipe.serves}</span>
+            <span>{recipe.difficulty}</span>
+          </div>
+          {conflicts.length > 0 && (
+            <p className="mt-4 rounded-xl bg-turmeric-50 px-4 py-3 text-sm text-turmeric-600">Heads up: this has {conflicts.join(' and ')}, which your diet settings exclude.</p>
+          )}
+
+          <div className="mt-6 flex flex-wrap gap-2">
+            <button className="btn-primary px-5 py-3" onClick={() => setConfirm(true)} disabled={have.size === 0}>
+              <Check size={18} /> I cooked this
+            </button>
+            {missing.length > 0 && (
+              <button
+                className="btn-secondary px-5 py-3"
+                onClick={async () => {
+                  await api.addToShopping(missing)
+                  setToast(`Added ${missing.length} to shopping list`)
+                }}
+              >
+                <ShoppingBasket size={18} /> Add {missing.length} missing to list
+              </button>
+            )}
+            <button
+              className={`btn-secondary px-4 py-3 ${fav ? 'text-tomato-500' : ''}`}
+              onClick={async () => setFavs(await api.toggleFavourite(recipe.id))}
+              aria-pressed={fav}
+              aria-label={fav ? 'Remove from favourites' : 'Save to favourites'}
+            >
+              <Heart size={18} fill={fav ? 'currentColor' : 'none'} />
+            </button>
+          </div>
+
+        </div>
+
+
+        <aside className="space-y-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          <div className="card p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold">Ingredients</h2>
+              <span className="text-sm font-semibold text-leaf-700">{have.size}/{recipe.ingredients.length} in kitchen</span>
+            </div>
+            <ul className="mt-3 divide-y divide-line">
+              {recipe.ingredients.map(([iid, qty, unit]) => {
+                const ing = ingredientById[iid]
+                const item = itemFor(iid)
+                const ok = have.has(iid)
+                return (
+                  <li key={iid} className="flex items-center gap-3 py-2.5">
+                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${ok ? 'bg-leaf-100 text-leaf-700' : 'bg-tomato-50 text-tomato-500'}`}>
+                      {ok ? <Check size={13} strokeWidth={3} /> : <X size={13} strokeWidth={3} />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold">{ing?.emoji} {ing?.name}</div>
+                      <div className="text-xs text-ink-faint">{qty} {unit}</div>
+                    </div>
+                    {ok && item ? <ExpiryBadge expiryDate={item.expiryDate} /> : <span className="text-xs font-semibold text-tomato-600">Missing</span>}
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="mt-3 text-xs text-ink-faint">Also uses pantry basics: {STAPLES.slice(0, 6).join(', ').toLowerCase()}.</p>
+          </div>
+
+          {ranked && (
+            <div className="card p-5 text-sm">
+              <h2 className="font-bold">Why it’s recommended</h2>
+              <dl className="mt-3 space-y-2">
+                {[
+                  ['Match', ranked.match],
+                  ['Urgency', ranked.urgency],
+                  ['Score', ranked.score],
+                ].map(([k, v]) => (
+                  <div key={k} className="flex items-center gap-3">
+                    <dt className="w-16 text-ink-soft">{k}</dt>
+                    <dd className="h-2 flex-1 overflow-hidden rounded-full bg-line">
+                      <div className={`h-full ${k === 'Urgency' ? 'bg-tomato-500' : k === 'Score' ? 'bg-leaf-700' : 'bg-leaf-500'}`} style={{ width: `${Math.round(v * 100)}%` }} />
+                    </dd>
+                    <span className="w-10 text-right font-mono text-xs">{v.toFixed(2)}</span>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+        </aside>
+
+        <section className="lg:col-start-1 lg:row-start-2">
+            <h2 className="text-xl font-bold">Method</h2>
+            <ol className="mt-4 space-y-4">
+              {recipe.steps.map((s, i) => (
+                <li key={i} className="flex gap-4">
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-leaf-100 text-sm font-bold text-leaf-900">{i + 1}</span>
+                  <p className="pt-0.5 leading-relaxed">{s}</p>
+                </li>
+              ))}
+            </ol>
+        </section>
+      </div>
+
+      <Modal open={confirm} onClose={() => setConfirm(false)} title="Nice! Update your kitchen?">
+        <p className="text-sm text-ink-soft">We’ll take these out of your kitchen, using the ones closest to expiry first, and log them as food saved.</p>
+        <ul className="mt-4 space-y-1.5 text-sm">
+          {recipe.ingredients
+            .filter(([iid]) => have.has(iid))
+            .map(([iid, qty, unit]) => (
+              <li key={iid} className="flex justify-between rounded-lg bg-cream px-3 py-2">
+                <span>{ingredientById[iid]?.emoji} {ingredientById[iid]?.name}</span>
+                <span className="font-semibold">−{qty} {unit}</span>
+              </li>
+            ))}
+        </ul>
+        <div className="mt-5 flex justify-end gap-2">
+          <button className="btn-ghost" onClick={() => setConfirm(false)}>Cancel</button>
+          <button
+            className="btn-primary"
+            onClick={async () => {
+              await api.markCooked(recipe.id)
+              setConfirm(false)
+              setToast('Logged! Your impact dashboard is updated.')
+              load()
+            }}
+          >
+            <Check size={16} /> Confirm
+          </button>
+        </div>
+      </Modal>
+      <Toast message={toast} onDone={() => setToast('')} />
+      <div className="mt-10 text-sm">
+        <Link to="/app/recipes" className="font-semibold text-leaf-700 hover:underline">← All recipes</Link>
+      </div>
+    </div>
+  )
+}
