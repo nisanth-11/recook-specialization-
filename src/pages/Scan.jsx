@@ -1,204 +1,290 @@
-import { useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Camera, Check, ImagePlus, Loader2, Plus, RotateCcw, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, Camera, Check, CircleHelp, Keyboard, Loader2, PackageSearch, ScanBarcode, X } from 'lucide-react'
 import { api } from '../lib/api'
-import { INGREDIENTS, ingredientById } from '../lib/data'
+import { ingredientById } from '../lib/data'
+import { SAMPLE_CODES } from '../lib/barcodes'
+import { toISO, today } from '../lib/ranker'
 import { PageHeader } from '../components/ui'
+import ItemForm from '../components/ItemForm'
 
-const THRESHOLD = 0.5 // FR3.4
+const ROOM_OK = ['onion', 'potato', 'garlic', 'banana', 'tomato', 'lemon']
+const defaultStorage = (ingredientId) =>
+  ingredientId === 'peas' ? 'freezer'
+    : ROOM_OK.includes(ingredientId) || ['Grain', 'Pulse'].includes(ingredientById[ingredientId]?.category) ? 'room'
+    : 'fridge'
 
-// Photo → ingredient detection → user confirms → saved to inventory (FR3, Use Case 1)
+const cameraSupported = () => typeof window !== 'undefined' && 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia
+
+// Barcode → product database → confirm → kitchen. Not found → enter it by hand (FR3, Use Case 1)
 export default function Scan() {
-  const nav = useNavigate()
-  const fileRef = useRef(null)
-  const [stage, setStage] = useState('pick') // pick | detecting | review | saving
-  const [preview, setPreview] = useState(null)
-  const [rows, setRows] = useState([])
-  const [storage, setStorage] = useState('fridge')
-  const [model, setModel] = useState('')
-  const [drag, setDrag] = useState(false)
+  const [code, setCode] = useState('')
+  const [stage, setStage] = useState('enter') // enter | camera | looking | found | missing | manual
+  const [result, setResult] = useState(null)
+  const [added, setAdded] = useState([])
+  const [error, setError] = useState('')
 
-  async function handleFile(file) {
-    if (!file || !file.type.startsWith('image/')) return
-    setPreview(URL.createObjectURL(file))
-    setStage('detecting')
-    const res = await api.detect(file)
-    setModel(res.model)
-    setRows(
-      res.detections.map((d, k) => ({
-        key: k,
-        ingredientId: d.ingredientId,
-        confidence: d.confidence,
-        keep: d.confidence >= THRESHOLD,
-        quantity: ingredientById[d.ingredientId]?.unit === 'pieces' ? 2 : ingredientById[d.ingredientId]?.unit === 'bunch' ? 1 : 250,
-        unit: ingredientById[d.ingredientId]?.unit || 'pieces',
-      })),
-    )
-    setStage('review')
-  }
-
-  const update = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)))
-  const kept = rows.filter((r) => r.keep)
-
-  async function save() {
-    setStage('saving')
-    await api.addItems(kept.map((r) => ({ ingredientId: r.ingredientId, quantity: r.quantity, unit: r.unit, storage, source: 'photo' })))
-    nav('/app/inventory')
+  async function lookup(raw) {
+    const clean = String(raw).replace(/\D/g, '')
+    if (clean.length < 8) return setError('Barcodes are usually 8 to 13 digits. Check the number and try again.')
+    setError('')
+    setCode(clean)
+    setStage('looking')
+    const res = await api.lookupBarcode(clean)
+    setResult(res)
+    setStage(res.found ? 'found' : 'missing')
   }
 
   function reset() {
-    setStage('pick')
-    setPreview(null)
-    setRows([])
+    setCode('')
+    setResult(null)
+    setError('')
+    setStage('enter')
   }
+
+  async function add(item, { rememberAs } = {}) {
+    await api.addItems([{ ...item, source: rememberAs || result?.found ? 'barcode' : 'manual' }])
+    if (rememberAs) await api.saveBarcode(rememberAs, { name: ingredientById[item.ingredientId]?.name, brand: '', ingredientId: item.ingredientId, pack: [item.quantity, item.unit] })
+    setAdded((a) => [{ key: Date.now(), name: result?.found ? result.product.name : ingredientById[item.ingredientId]?.name, emoji: ingredientById[item.ingredientId]?.emoji, quantity: item.quantity, unit: item.unit }, ...a])
+    reset()
+  }
+
+  const product = result?.found ? result.product : null
 
   return (
     <div>
-      <PageHeader title="Scan groceries" subtitle="Take a photo of what you bought. We’ll find the ingredients and set expiry dates." />
+      <PageHeader title="Scan groceries" subtitle="Scan a packet’s barcode and we’ll fill in the details. No barcode? Add it by hand." />
 
-      {stage === 'pick' && (
-        <div
-          onDragOver={(e) => {
-            e.preventDefault()
-            setDrag(true)
-          }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={(e) => {
-            e.preventDefault()
-            setDrag(false)
-            handleFile(e.dataTransfer.files?.[0])
-          }}
-          className={`card flex flex-col items-center border-2 border-dashed px-6 py-14 text-center transition ${drag ? 'border-leaf-500 bg-leaf-50' : 'border-line'}`}
-        >
-          <div className="grid h-16 w-16 place-items-center rounded-2xl bg-leaf-700 text-cream">
-            <Camera size={28} />
-          </div>
-          <h2 className="mt-5 text-xl font-bold">Lay your groceries out and snap a photo</h2>
-          <p className="mt-2 max-w-md text-sm text-ink-soft">Good light, items spread out, one photo per bag works best. You’ll be able to fix anything we get wrong.</p>
-          <div className="mt-6 flex flex-wrap justify-center gap-2">
-            <button className="btn-primary px-5 py-3" onClick={() => fileRef.current?.click()}>
-              <ImagePlus size={18} /> Take or choose photo
-            </button>
-          </div>
-          <p className="mt-3 hidden text-xs text-ink-faint sm:block">or drop an image here</p>
-          <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => handleFile(e.target.files?.[0])} />
-        </div>
-      )}
-
-      {stage !== 'pick' && (
-        <div className="grid gap-6 lg:grid-cols-[1fr_1.2fr]">
-          <div className="card relative overflow-hidden p-2">
-            <img src={preview} alt="Your groceries" className="max-h-[420px] w-full rounded-xl object-cover" />
-            {stage === 'detecting' && (
-              <div className="absolute inset-2 grid place-items-center rounded-xl bg-leaf-900/50 backdrop-blur-[2px]">
-                <div className="flex items-center gap-2 rounded-xl bg-paper px-4 py-2.5 text-sm font-semibold">
-                  <Loader2 size={16} className="animate-spin text-leaf-700" /> Finding ingredients…
+      <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+        <div className="card p-5 sm:p-6">
+          {(stage === 'enter' || stage === 'camera') && (
+            <>
+              {stage === 'camera' ? (
+                <CameraScanner onCode={lookup} onClose={() => setStage('enter')} />
+              ) : (
+                <div className="flex flex-col items-center text-center">
+                  <div className="grid h-16 w-16 place-items-center rounded-2xl bg-leaf-700 text-cream">
+                    <ScanBarcode size={30} />
+                  </div>
+                  <h2 className="mt-4 text-xl font-bold">Scan or type the barcode</h2>
+                  <p className="mt-1 max-w-sm text-sm text-ink-soft">It’s the striped code on the back of the packet, usually 13 digits.</p>
+                  {cameraSupported() && (
+                    <button className="btn-primary mt-5 px-5 py-3" onClick={() => setStage('camera')}>
+                      <Camera size={18} /> Scan with camera
+                    </button>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
+              )}
 
-          {stage === 'detecting' ? (
-            <div className="card space-y-3 p-5">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="h-14 animate-pulse rounded-xl bg-cream" />
-              ))}
-            </div>
-          ) : (
-            <div className="card p-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold">We found {rows.length} item{rows.length !== 1 && 's'}</h2>
-                  <p className="text-xs text-ink-faint">Model: {model}. Untick anything that’s wrong.</p>
-                </div>
-                <button className="btn-ghost -mr-2 px-2 text-xs" onClick={reset}>
-                  <RotateCcw size={14} /> Retake
-                </button>
-              </div>
-
-              <ul className="mt-4 space-y-2">
-                {rows.map((r) => {
-                  const ing = ingredientById[r.ingredientId]
-                  const low = r.confidence < THRESHOLD
-                  return (
-                    <li key={r.key} className={`rounded-xl border p-3 transition ${r.keep ? (low ? 'border-turmeric-500 bg-turmeric-50/50' : 'border-leaf-300 bg-leaf-50/50') : 'border-line opacity-60'}`}>
-                      <div className="flex items-center gap-3">
-                        <button
-                          onClick={() => update(r.key, { keep: !r.keep })}
-                          className={`grid h-6 w-6 shrink-0 place-items-center rounded-md border-2 ${r.keep ? 'border-leaf-700 bg-leaf-700 text-cream' : 'border-line bg-paper'}`}
-                          aria-label={r.keep ? `Exclude ${ing?.name}` : `Include ${ing?.name}`}
-                          aria-pressed={r.keep}
-                        >
-                          {r.keep && <Check size={14} strokeWidth={3} />}
-                        </button>
-                        <span className="text-xl" aria-hidden="true">{ing?.emoji}</span>
-                        <select
-                          value={r.ingredientId}
-                          onChange={(e) => update(r.key, { ingredientId: e.target.value, unit: ingredientById[e.target.value].unit, confidence: 1, keep: true })}
-                          className="min-w-0 flex-1 truncate rounded-lg border-0 bg-transparent py-1 text-sm font-semibold focus:ring-2 focus:ring-leaf-100"
-                          aria-label="Ingredient"
-                        >
-                          {INGREDIENTS.map((i) => (
-                            <option key={i.id} value={i.id}>
-                              {i.name}
-                            </option>
-                          ))}
-                        </select>
-                        <span className={`chip shrink-0 ${low ? 'bg-turmeric-100 text-turmeric-600' : 'bg-leaf-100 text-leaf-700'}`} title="Model confidence">
-                          {r.confidence >= 1 ? 'You set' : `${Math.round(r.confidence * 100)}%`}
-                        </span>
-                      </div>
-                      {low && r.confidence < 1 && (
-                        <p className="ml-9 mt-1.5 flex items-center gap-1 text-xs font-medium text-turmeric-600">
-                          <AlertTriangle size={12} /> Not sure about this one. Confirm or change it.
-                        </p>
-                      )}
-                      {r.keep && (
-                        <div className="ml-9 mt-2 flex items-center gap-2">
-                          <input type="number" min="0" step="any" value={r.quantity} onChange={(e) => update(r.key, { quantity: e.target.value })} className="input w-20 py-1.5" aria-label="Quantity" />
-                          <span className="text-sm text-ink-soft">{r.unit}</span>
-                        </div>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-
-              <button
-                className="btn-ghost mt-2 w-full border border-dashed border-line text-xs"
-                onClick={() => setRows((rs) => [...rs, { key: Date.now(), ingredientId: 'onion', confidence: 1, keep: true, quantity: 1, unit: 'pieces' }])}
+              <form
+                className="mt-6"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  lookup(code)
+                }}
               >
-                <Plus size={14} /> Add something we missed
-              </button>
+                <label className="label" htmlFor="code">Barcode number</label>
+                <div className="flex gap-2">
+                  <input
+                    id="code"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    className="input font-mono"
+                    placeholder="e.g. 8900000000017"
+                    value={code}
+                    onChange={(e) => {
+                      setCode(e.target.value)
+                      setError('')
+                    }}
+                  />
+                  <button className="btn-primary shrink-0" disabled={!code.trim()}>
+                    Look up
+                  </button>
+                </div>
+                {error && <p className="mt-2 rounded-lg bg-tomato-50 px-3 py-2 text-sm text-tomato-600">{error}</p>}
+              </form>
 
-              <fieldset className="mt-5">
-                <legend className="label">All of these go in the</legend>
-                <div className="grid grid-cols-3 gap-2">
-                  {['room', 'fridge', 'freezer'].map((s) => (
-                    <button key={s} onClick={() => setStorage(s)} aria-pressed={storage === s} className={`rounded-xl border px-3 py-2 text-sm font-semibold capitalize ${storage === s ? 'border-leaf-700 bg-leaf-700 text-cream' : 'border-line text-ink-soft hover:border-leaf-300'}`}>
-                      {s}
+              <div className="mt-4">
+                <p className="text-xs font-semibold text-ink-faint">Try a sample:</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {SAMPLE_CODES.map((s) => (
+                    <button key={s.code} className="chip bg-paper text-ink-soft ring-1 ring-line hover:ring-leaf-300" onClick={() => lookup(s.code)}>
+                      {s.label}
                     </button>
                   ))}
                 </div>
-              </fieldset>
+              </div>
 
-              <div className="mt-5 flex gap-2">
-                <button className="btn-ghost" onClick={reset}>
-                  <X size={16} /> Cancel
+              <div className="mt-6 border-t border-line pt-4">
+                <button className="btn-secondary w-full" onClick={() => { setResult(null); setStage('manual') }}>
+                  <Keyboard size={16} /> No barcode? Add it by hand
                 </button>
-                <button className="btn-primary flex-1" disabled={kept.length === 0 || stage === 'saving'} onClick={save}>
-                  {stage === 'saving' ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
-                  Add {kept.length} to kitchen
-                </button>
+                <p className="mt-2 text-center text-xs text-ink-faint">For loose vegetables, fruit, herbs and leftovers.</p>
+              </div>
+            </>
+          )}
+
+          {stage === 'looking' && (
+            <div className="flex flex-col items-center py-14 text-center">
+              <Loader2 size={28} className="animate-spin text-leaf-700" />
+              <p className="mt-3 text-sm font-semibold">Looking up {code}…</p>
+            </div>
+          )}
+
+          {stage === 'found' && product && (
+            <div>
+              <div className="flex items-start gap-3 rounded-xl bg-leaf-50 p-4">
+                <span className="text-3xl" aria-hidden="true">{ingredientById[product.ingredientId]?.emoji}</span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-leaf-700">
+                    <Check size={14} /> {result.source === 'you' ? 'You added this barcode before' : 'Found in product database'}
+                  </div>
+                  <div className="mt-0.5 font-bold">{product.name}</div>
+                  <div className="text-xs text-ink-soft">
+                    {product.brand && `${product.brand} · `}
+                    {product.pack[0]} {product.pack[1]} · counts as <span className="font-semibold">{ingredientById[product.ingredientId]?.name}</span>
+                  </div>
+                  <div className="mt-1 font-mono text-[11px] text-ink-faint">{result.code}</div>
+                </div>
+              </div>
+              <p className="mt-4 mb-3 text-sm text-ink-soft">Check the details, then add it.</p>
+              <ItemForm
+                key={result.code}
+                initial={{
+                  ingredientId: product.ingredientId,
+                  quantity: product.pack[0],
+                  unit: product.pack[1],
+                  storage: defaultStorage(product.ingredientId),
+                  purchaseDate: toISO(today()),
+                  expiryDate: api.estimateExpiry(product.ingredientId, defaultStorage(product.ingredientId), toISO(today())),
+                }}
+                onSubmit={(item) => add(item)}
+                onCancel={reset}
+              />
+            </div>
+          )}
+
+          {stage === 'missing' && (
+            <div>
+              <div className="flex items-start gap-3 rounded-xl bg-turmeric-50 p-4">
+                <PackageSearch size={22} className="mt-0.5 shrink-0 text-turmeric-600" />
+                <div>
+                  <div className="font-bold">We don’t know this barcode yet</div>
+                  <p className="mt-0.5 text-sm text-ink-soft">
+                    <span className="font-mono">{result.code}</span> isn’t in the product database. Tell us what it is and we’ll remember it next time.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4">
+                <ItemForm key={'m' + result.code} onSubmit={(item) => add(item, { rememberAs: result.code })} onCancel={reset} />
               </div>
             </div>
           )}
+
+          {stage === 'manual' && (
+            <div>
+              <h2 className="mb-3 text-lg font-bold">Add an item by hand</h2>
+              <ItemForm key="manual" onSubmit={(item) => add(item)} onCancel={reset} />
+            </div>
+          )}
         </div>
-      )}
+
+        <aside className="space-y-4">
+          <div className="card p-5">
+            <h2 className="font-bold">Added just now</h2>
+            {added.length === 0 ? (
+              <p className="mt-2 text-sm text-ink-soft">Items you add show up here. Scan as many as you like, one after another.</p>
+            ) : (
+              <>
+                <ul className="mt-3 space-y-2">
+                  {added.map((a) => (
+                    <li key={a.key} className="flex items-center gap-2 text-sm">
+                      <span aria-hidden="true">{a.emoji}</span>
+                      <span className="min-w-0 flex-1 truncate font-semibold">{a.name}</span>
+                      <span className="text-ink-soft">{a.quantity} {a.unit}</span>
+                    </li>
+                  ))}
+                </ul>
+                <Link to="/app/inventory" className="btn-primary mt-4 w-full">
+                  Done, see my kitchen <ArrowRight size={16} />
+                </Link>
+              </>
+            )}
+          </div>
+
+          <div className="card flex gap-3 p-5 text-sm text-ink-soft">
+            <CircleHelp size={18} className="mt-0.5 shrink-0 text-ink-faint" />
+            <p>
+              Fresh produce usually has no barcode, so add tomatoes, greens and leftovers by hand. You can type local names like <em>thakkali</em> or <em>palak</em>.
+            </p>
+          </div>
+        </aside>
+      </div>
 
       <p className="mt-6 text-xs text-ink-faint">
-        Milestone 1 note: detection is simulated in the browser. In Milestone 3 the photo is sent to the YOLOv8 model on the server (POST /api/vision/detect).
+        Front-end demo: barcodes are looked up in a small sample database in the browser. Later this will use a public product database (GET /api/products/barcode/&#123;code&#125;).
       </p>
+    </div>
+  )
+}
+
+// Live camera scanning with the browser's built-in BarcodeDetector (Chrome / Android).
+function CameraScanner({ onCode, onClose }) {
+  const videoRef = useRef(null)
+  const onCodeRef = useRef(onCode)
+  onCodeRef.current = onCode
+  const [msg, setMsg] = useState('Starting camera…')
+
+  useEffect(() => {
+    let stream
+    let timer
+    let stopped = false
+    ;(async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+        if (stopped) return stream.getTracks().forEach((t) => t.stop())
+        videoRef.current.srcObject = stream
+        await videoRef.current.play()
+        setMsg('Point the camera at the barcode')
+        // only ask for formats this browser supports (e.g. Chrome on Mac has no upc_a)
+        const supported = await window.BarcodeDetector.getSupportedFormats()
+        const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e'].filter((f) => supported.includes(f))
+        if (!formats.length) throw new Error('No product barcode formats supported')
+        const detector = new window.BarcodeDetector({ formats })
+        timer = setInterval(async () => {
+          try {
+            const codes = await detector.detect(videoRef.current)
+            if (codes.length && !stopped) {
+              stopped = true
+              clearInterval(timer)
+              stream.getTracks().forEach((t) => t.stop())
+              onCodeRef.current(codes[0].rawValue)
+            }
+          } catch {
+            /* frame not ready yet */
+          }
+        }, 300)
+      } catch {
+        setMsg('Couldn’t open the camera. Type the number below instead.')
+      }
+    })()
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      stream?.getTracks().forEach((t) => t.stop())
+    }
+  }, [])
+
+  return (
+    <div>
+      <div className="relative overflow-hidden rounded-xl bg-ink">
+        <video ref={videoRef} className="aspect-[4/3] w-full object-cover" muted playsInline />
+        <div className="pointer-events-none absolute inset-x-8 top-1/2 h-0.5 -translate-y-1/2 bg-tomato-500/80" />
+        <button className="absolute right-2 top-2 rounded-full bg-paper/90 p-1.5" onClick={onClose} aria-label="Close camera">
+          <X size={16} />
+        </button>
+      </div>
+      <p className="mt-2 text-center text-sm text-ink-soft">{msg}</p>
     </div>
   )
 }

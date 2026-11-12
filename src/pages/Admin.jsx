@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BookOpen, Cpu, Plus, Trash2, Users } from 'lucide-react'
+import { BookOpen, Barcode, Plus, Trash2, Users } from 'lucide-react'
 import { api } from '../lib/api'
 import { INGREDIENTS, ingredientById } from '../lib/data'
 import { Modal, PageHeader, Stat, Toast } from '../components/ui'
@@ -33,7 +33,7 @@ export default function Admin() {
           <Stat label="Users" value={stats.users} icon={Users} tone="ink" />
           <Stat label="Recipes" value={stats.recipes} icon={BookOpen} tone="leaf" />
           <Stat label="Food used / wasted" value={`${stats.kgCooked.toFixed(0)} / ${stats.kgWasted.toFixed(0)} kg`} sub="all users, all time" tone="turmeric" />
-          <Stat label="Vision model" value={stats.model.map50 ?? '—'} sub={`${stats.model.name} · mAP@0.5 · ${stats.model.classes} classes`} icon={Cpu} tone="tomato" />
+          <Stat label="Barcodes known" value={stats.barcodes} sub="mock database + codes users added" icon={Barcode} tone="tomato" />
         </div>
       )}
 

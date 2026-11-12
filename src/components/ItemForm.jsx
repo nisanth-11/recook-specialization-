@@ -3,7 +3,7 @@ import { api } from '../lib/api'
 import { INGREDIENTS, ingredientById } from '../lib/data'
 import { resolveIngredient, toISO, today } from '../lib/ranker'
 
-const UNITS = ['pieces', 'g', 'kg', 'ml', 'l', 'bunch', 'cloves']
+const UNITS = ['pieces', 'g', 'kg', 'ml', 'l', 'bunch', 'cloves', 'portions']
 const STORAGE = [
   { id: 'room', label: 'Room' },
   { id: 'fridge', label: 'Fridge' },

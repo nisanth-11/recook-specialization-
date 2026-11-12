@@ -8,7 +8,10 @@ export default function RecipeCard({ r, fav, onFav, compact = false }) {
     <div className="card group flex flex-col p-4 transition hover:border-leaf-300 sm:p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{r.cuisine}</div>
+          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-ink-faint">
+            {r.ai && <span className="chip bg-leaf-50 normal-case tracking-normal text-leaf-700">✨ AI</span>}
+            {r.cuisine}
+          </div>
           <Link to={`/app/recipes/${r.id}`} className="mt-0.5 block font-display text-lg font-bold leading-snug text-ink group-hover:text-leaf-700">
             {r.title}
           </Link>

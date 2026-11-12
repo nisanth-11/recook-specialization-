@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChefHat, Info, Search } from 'lucide-react'
+import { ChefHat, Info, RefreshCw, Search, Sparkles } from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { ALPHA, rankRecipes } from '../lib/ranker'
@@ -21,6 +21,15 @@ export default function Recipes() {
   const [sort, setSort] = useState('score')
   const [q, setQ] = useState('')
   const [explain, setExplain] = useState(false)
+  const [ai, setAi] = useState({ status: 'loading', recipes: [] })
+
+  const loadAi = (force = false) => {
+    setAi((a) => ({ ...a, status: 'loading' }))
+    api
+      .generateRecipes({ force })
+      .then((res) => setAi({ status: 'ready', recipes: res.recipes }))
+      .catch(() => setAi({ status: 'error', recipes: [] }))
+  }
 
   useEffect(() => {
     Promise.all([api.recipes(), api.inventory(), api.favourites()]).then(([r, i, f]) => {
@@ -28,14 +37,18 @@ export default function Recipes() {
       setInv(i)
       setFavs(f)
     })
+    loadAi() // AI ideas load on their own — no button needed
   }, [])
 
   const ranked = useMemo(() => rankRecipes(all, inv, { prefs: user.prefs.diet }), [all, inv, user])
+  const aiRanked = useMemo(() => rankRecipes(ai.recipes, inv, { prefs: user.prefs.diet }), [ai.recipes, inv, user])
+  const matchesQ = (r) => !q || r.title.toLowerCase().includes(q.toLowerCase()) || r.cuisine.toLowerCase().includes(q.toLowerCase())
+  const aiList = aiRanked.filter(matchesQ)
 
-  let list = ranked.filter((r) => !q || r.title.toLowerCase().includes(q.toLowerCase()) || r.cuisine.toLowerCase().includes(q.toLowerCase()))
+  let list = ranked.filter(matchesQ)
   if (sort === 'match') list = [...list].sort((a, b) => a.missing.length - b.missing.length || b.match - a.match)
   if (sort === 'time') list = [...list].sort((a, b) => a.time - b.time)
-  if (sort === 'fav') list = list.filter((r) => favs.includes(r.id))
+  if (sort === 'fav') list = [...aiList, ...list].filter((r) => favs.includes(r.id))
 
   return (
     <div>
@@ -78,6 +91,42 @@ export default function Recipes() {
         </div>
       )}
 
+      {sort !== 'fav' && (
+        <section className="mb-6" aria-live="polite">
+          <div className="mb-3 flex items-center gap-2">
+            <Sparkles size={18} className="text-leaf-600" />
+            <h2 className="text-lg font-bold">Made for your kitchen</h2>
+            <span className="chip bg-leaf-50 text-leaf-700">AI</span>
+            <button className="btn-ghost ml-auto text-xs" onClick={() => loadAi(true)} disabled={ai.status === 'loading'}>
+              <RefreshCw size={14} className={ai.status === 'loading' ? 'animate-spin' : ''} /> New ideas
+            </button>
+          </div>
+          {ai.status === 'loading' ? (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2].map((k) => (
+                <div key={k} className="card h-44 animate-pulse p-5">
+                  {k === 0 && <p className="text-sm text-ink-faint">Cooking up ideas from what’s in your kitchen…</p>}
+                </div>
+              ))}
+            </div>
+          ) : ai.status === 'error' ? (
+            <div className="card flex items-center gap-3 p-4 text-sm text-ink-soft">
+              Couldn’t load AI ideas right now.
+              <button className="btn-secondary ml-auto text-xs" onClick={() => loadAi()}>Try again</button>
+            </div>
+          ) : aiList.length === 0 ? (
+            <p className="card p-4 text-sm text-ink-soft">Add a few items to your kitchen and we’ll suggest recipes made just for them.</p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {aiList.map((r) => (
+                <RecipeCard key={r.id} r={r} fav={favs.includes(r.id)} onFav={async (id) => setFavs(await api.toggleFavourite(id))} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {sort !== 'fav' && list.length > 0 && <h2 className="mb-3 text-lg font-bold">From our recipe book</h2>}
       {list.length === 0 ? (
         <EmptyState icon={ChefHat} title={sort === 'fav' ? 'No favourites yet' : 'No recipes found'} body={sort === 'fav' ? 'Tap the heart on a recipe to save it here.' : 'Add more items to your kitchen to unlock recipes.'} />
       ) : (

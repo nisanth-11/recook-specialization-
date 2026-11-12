@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom'
-import { ArrowRight, Bell, Camera, ChefHat, Leaf, Recycle, Sparkles } from 'lucide-react'
+import { ArrowRight, Bell, ScanBarcode, ChefHat, Leaf, Recycle, Sparkles } from 'lucide-react'
 import Logo from '../components/Logo'
 import { useAuth } from '../lib/auth'
 
 const STEPS = [
-  { icon: Camera, title: 'Snap your groceries', body: 'Take a photo and ReCook recognises the ingredients, or type them in. Each one gets an estimated expiry date.' },
+  { icon: ScanBarcode, title: 'Scan your groceries', body: 'Scan a packet’s barcode and ReCook fills in the details, or type loose items in. Each one gets an estimated expiry date.' },
   { icon: Bell, title: 'Get nudged before they spoil', body: 'Your kitchen is sorted by what expires first, and you get a reminder a couple of days before something goes off.' },
   { icon: ChefHat, title: 'Cook what needs using', body: 'Recipes are ranked by what you already have and how soon it expires, so the wilting coriander gets used first.' },
 ]

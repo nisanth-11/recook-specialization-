@@ -30,6 +30,7 @@ export const INGREDIENTS = [
   { id: 'bread', name: 'Bread', aliases: ['bread slices', 'pav'], category: 'Grain', emoji: '🍞', shelf: { room: 4, fridge: 7, freezer: 90 }, co2e: 1.6, price: 90, unit: 'pieces', gPerUnit: 30 },
   { id: 'rice', name: 'Rice', aliases: ['chawal', 'arisi'], category: 'Grain', emoji: '🍚', shelf: { room: 365, fridge: 365, freezer: 365 }, co2e: 4.0, price: 60, unit: 'g', gPerUnit: 1 },
   { id: 'cooked-rice', name: 'Leftover cooked rice', aliases: ['cooked rice', 'leftover rice', 'sadam'], category: 'Leftover', emoji: '🍚', shelf: { room: 0, fridge: 2, freezer: 30 }, co2e: 4.0, price: 60, unit: 'g', gPerUnit: 1 },
+  { id: 'leftover-dish', name: 'Cooked leftovers', aliases: ['leftovers', 'leftover', 'cooked food'], category: 'Leftover', emoji: '🍲', shelf: { room: 0, fridge: 2, freezer: 30 }, co2e: 2.0, price: 120, unit: 'portions', gPerUnit: 250 },
   { id: 'atta', name: 'Wheat flour (atta)', aliases: ['atta', 'wheat flour'], category: 'Grain', emoji: '🌾', shelf: { room: 90, fridge: 180, freezer: 365 }, co2e: 0.8, price: 45, unit: 'g', gPerUnit: 1 },
   { id: 'rava', name: 'Rava (semolina)', aliases: ['sooji', 'semolina', 'rava'], category: 'Grain', emoji: '🌾', shelf: { room: 90, fridge: 180, freezer: 365 }, co2e: 0.9, price: 50, unit: 'g', gPerUnit: 1 },
   { id: 'poha', name: 'Poha', aliases: ['aval', 'flattened rice'], category: 'Grain', emoji: '🌾', shelf: { room: 90, fridge: 180, freezer: 365 }, co2e: 1.0, price: 60, unit: 'g', gPerUnit: 1 },

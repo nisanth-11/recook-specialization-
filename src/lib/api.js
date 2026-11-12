@@ -8,10 +8,12 @@
 
 import { INGREDIENTS, RECIPES, ingredientById } from './data'
 import { addDays, daysLeft, estimateExpiry, toISO, toKg, today } from './ranker'
+import { generateMockRecipes } from './recipeAI'
+import { MOCK_PRODUCTS } from './barcodes'
 
 export const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
 
-const KEY = 'recook.v1'
+const KEY = 'recook.v3' // bump to re-seed browsers holding older demo data
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms))
 const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -40,17 +42,32 @@ function commit() {
 }
 
 // ---------------------------------------------------------------------------
-// Seed data: one demo account with an inventory and 6 weeks of history.
+// Seed data: a demo account with a full kitchen and 6 weeks of history,
+// plus 9 dummy pilot households (Milestone 4 = 10 users) so admin stats look real.
+// All dummy pilot accounts use the password "demo123".
 // ---------------------------------------------------------------------------
+const PILOT_USERS = [
+  { id: 'u_priya', name: 'Priya Raman', email: 'priya@recook.app', diet: ['vegetarian'], household: 4 },
+  { id: 'u_arjun', name: 'Arjun Mehta', email: 'arjun@recook.app', diet: [], household: 1 },
+  { id: 'u_kavya', name: 'Kavya Nair', email: 'kavya@recook.app', diet: ['vegetarian', 'egg-free'], household: 3 },
+  { id: 'u_rahul', name: 'Rahul Sharma', email: 'rahul@recook.app', diet: [], household: 2 },
+  { id: 'u_ananya', name: 'Ananya Iyer', email: 'ananya@recook.app', diet: ['vegan'], household: 2 },
+  { id: 'u_vikram', name: 'Vikram Reddy', email: 'vikram@recook.app', diet: [], household: 5 },
+  { id: 'u_sneha', name: 'Sneha Patil', email: 'sneha@recook.app', diet: ['vegetarian'], household: 3 },
+  { id: 'u_farhan', name: 'Farhan Ali', email: 'farhan@recook.app', diet: [], household: 1 },
+  { id: 'u_meera', name: 'Meera Joshi', email: 'meera@recook.app', diet: ['jain', 'vegetarian'], household: 4 },
+]
+
 function seedDatabase() {
   const t = today()
   const demoId = 'u_demo'
-  const mk = (ingredientId, quantity, unit, storage, boughtDaysAgo, overrideLeft) => {
+  const mkFor = (userId) => (ingredientId, quantity, unit, storage, boughtDaysAgo, overrideLeft) => {
     const purchaseDate = toISO(addDays(t, -boughtDaysAgo))
     const expiryDate =
       overrideLeft !== undefined ? toISO(addDays(t, overrideLeft)) : estimateExpiry(ingredientId, storage, purchaseDate)
-    return { id: uid(), userId: demoId, ingredientId, quantity, unit, storage, purchaseDate, expiryDate, source: 'manual' }
+    return { id: uid(), userId, ingredientId, quantity, unit, storage, purchaseDate, expiryDate, source: 'manual' }
   }
+  const mk = mkFor(demoId)
   const inventory = [
     mk('tomato', 4, 'pieces', 'room', 4),
     mk('coriander', 1, 'bunch', 'fridge', 6),
@@ -72,31 +89,75 @@ function seedDatabase() {
     mk('toor-dal', 800, 'g', 'room', 30),
     mk('peanuts', 200, 'g', 'room', 25),
     mk('bread', 4, 'pieces', 'room', 5, -1),
+    // extra dummy items
+    mk('capsicum', 2, 'pieces', 'fridge', 7),
+    mk('carrot', 4, 'pieces', 'fridge', 9),
+    mk('cauliflower', 1, 'pieces', 'fridge', 5),
+    mk('beans', 250, 'g', 'fridge', 4),
+    mk('peas', 500, 'g', 'freezer', 15),
+    mk('coconut', 150, 'g', 'fridge', 3),
+    mk('butter', 100, 'g', 'fridge', 12),
+    mk('rava', 500, 'g', 'room', 40),
+    mk('atta', 2000, 'g', 'room', 35),
+    mk('rice', 3000, 'g', 'room', 50),
+    mk('chana', 500, 'g', 'room', 45),
+    mk('noodles', 300, 'g', 'room', 60),
+    mk('milk', 500, 'ml', 'fridge', 5, -2),
+    // leftovers (Leftover Loop)
+    { ...mk('leftover-dish', 2, 'portions', 'fridge', 1), label: 'Sambar', recipeId: null },
+    { ...mk('leftover-dish', 3, 'portions', 'fridge', 0), label: 'Chapati', recipeId: null },
   ]
 
-  // 6 weeks of logs that trend from "lots wasted" to "mostly cooked" — makes the dashboard meaningful.
+  // Logs that trend from "lots wasted" to "mostly cooked" — makes the dashboard meaningful.
   const logs = []
-  const pool = ['tomato', 'coriander', 'spinach', 'banana', 'milk', 'bread', 'cooked-rice', 'curd', 'onion', 'potato', 'paneer']
-  for (let w = 6; w >= 1; w--) {
-    const wasteEvents = w // 6 discards six weeks ago → 1 last week
-    const cookEvents = 4 + (6 - w) * 2
-    for (let i = 0; i < wasteEvents + cookEvents; i++) {
-      const ing = pool[(i * 7 + w * 3) % pool.length]
-      const day = addDays(t, -(w * 7) + (i % 7))
-      const discarded = i < wasteEvents
-      const kg = +(0.1 + ((i * 37 + w * 11) % 40) / 100).toFixed(2)
-      logs.push({
-        id: uid(),
-        userId: demoId,
-        ingredientId: ing,
-        quantityKg: kg,
-        action: discarded ? 'discarded' : 'cooked',
-        reason: discarded ? ['expired', 'spoiled', 'leftover'][i % 3] : null,
-        recipeId: discarded ? null : RECIPES[(i + w) % RECIPES.length].id,
-        at: day.toISOString(),
-      })
+  const pool = ['tomato', 'coriander', 'spinach', 'banana', 'milk', 'bread', 'cooked-rice', 'curd', 'onion', 'potato', 'paneer', 'capsicum', 'carrot', 'beans']
+  const genLogs = (userId, startWaste, bias) => {
+    for (let w = 6; w >= 1; w--) {
+      const wasteEvents = Math.max(0, Math.round(startWaste * (w / 6)))
+      const cookEvents = 3 + (6 - w) * 2 + bias
+      for (let i = 0; i < wasteEvents + cookEvents; i++) {
+        const ing = pool[(i * 7 + w * 3 + bias) % pool.length]
+        const day = addDays(t, -(w * 7) + (i % 7))
+        const discarded = i < wasteEvents
+        const kg = +(0.1 + ((i * 37 + w * 11 + bias * 5) % 40) / 100).toFixed(2)
+        logs.push({
+          id: uid(),
+          userId,
+          ingredientId: ing,
+          quantityKg: kg,
+          action: discarded ? 'discarded' : 'cooked',
+          reason: discarded ? ['expired', 'spoiled', 'leftover'][i % 3] : null,
+          recipeId: discarded ? null : RECIPES[(i + w + bias) % RECIPES.length].id,
+          at: day.toISOString(),
+        })
+      }
     }
   }
+  genLogs(demoId, 6, 0)
+
+  // Dummy pilot households: a small kitchen each + their own history.
+  const pilotStock = ['tomato', 'onion', 'potato', 'milk', 'curd', 'banana', 'spinach', 'egg', 'chicken', 'carrot', 'paneer', 'bread', 'lemon', 'coriander']
+  const units = { tomato: [5, 'pieces'], onion: [6, 'pieces'], potato: [5, 'pieces'], milk: [1000, 'ml'], curd: [500, 'g'], banana: [6, 'pieces'], spinach: [1, 'bunch'], egg: [12, 'pieces'], chicken: [500, 'g'], carrot: [4, 'pieces'], paneer: [200, 'g'], bread: [8, 'pieces'], lemon: [3, 'pieces'], coriander: [1, 'bunch'] }
+  const users = {}
+  PILOT_USERS.forEach((p, n) => {
+    users[p.email] = {
+      id: p.id,
+      name: p.name,
+      email: p.email,
+      password: 'demo123',
+      role: 'user',
+      prefs: { diet: p.diet, allergens: [], householdSize: p.household, alertDays: 2, notifications: n % 2 === 0 },
+    }
+    const add = mkFor(p.id)
+    for (let k = 0; k < 6 + (n % 4); k++) {
+      const ing = pilotStock[(n * 5 + k * 3) % pilotStock.length]
+      if (ing === 'chicken' && p.diet.length) continue
+      const [q, unit] = units[ing]
+      const storage = ['milk', 'curd', 'spinach', 'egg', 'chicken', 'carrot', 'paneer', 'coriander'].includes(ing) ? 'fridge' : 'room'
+      inventory.push(add(ing, q, unit, storage, (n + k) % 6))
+    }
+    genLogs(p.id, 3 + (n % 5), n + 1)
+  })
 
   return {
     users: {
@@ -116,12 +177,27 @@ function seedDatabase() {
         role: 'admin',
         prefs: { diet: [], allergens: [], householdSize: 1, alertDays: 2, notifications: false },
       },
+      ...users,
     },
     session: null,
     inventory,
     logs,
-    favourites: { [demoId]: ['r1', 'r3'] },
-    shopping: { [demoId]: [{ id: uid(), ingredientId: 'atta', name: 'Wheat flour (atta)', done: false }] },
+    favourites: {
+      [demoId]: ['r1', 'r3', 'r4', 'r9', 'r13'],
+      u_priya: ['r2', 'r7'],
+      u_arjun: ['r6', 'r14'],
+      u_kavya: ['r13', 'r17'],
+    },
+    shopping: {
+      [demoId]: [
+        { id: uid(), ingredientId: 'atta', name: 'Wheat flour (atta)', done: false },
+        { id: uid(), ingredientId: 'tomato', name: 'Tomato', done: false },
+        { id: uid(), ingredientId: 'curd', name: 'Curd', done: false },
+        { id: uid(), ingredientId: 'coriander', name: 'Coriander leaves', done: true },
+        { id: uid(), ingredientId: null, name: 'Dish soap', done: false },
+        { id: uid(), ingredientId: null, name: 'Filter coffee powder', done: false },
+      ],
+    },
     recipes: RECIPES,
     shelf: Object.fromEntries(INGREDIENTS.map((i) => [i.id, { shelf: { ...i.shelf } }])),
   }
@@ -136,6 +212,26 @@ function requireUser() {
   const u = currentUser()
   if (!u) throw new Error('Not logged in')
   return u
+}
+// kg → a friendly amount in the ingredient's own unit (e.g. 0.42 kg tomato → 4 pieces)
+function fromKg(ingredientId, kg) {
+  const ing = ingredientById[ingredientId]
+  const unit = ing?.unit || 'g'
+  if (unit === 'g' || unit === 'ml') return { quantity: Math.max(50, Math.round((kg * 1000) / 50) * 50), unit }
+  const n = (kg * 1000) / (ing?.gPerUnit || 100)
+  if (unit === 'bunch') return { quantity: Math.max(0.5, Math.round(n * 2) / 2), unit }
+  return { quantity: Math.max(1, Math.round(n)), unit }
+}
+
+function findRecipe(id) {
+  const d = db()
+  const u = currentUser()
+  return (
+    d.recipes.find((r) => r.id === id) ||
+    (u && d.aiRecipes?.[u.id]?.recipes.find((r) => r.id === id)) ||
+    (u && d.aiSaved?.[u.id]?.find((r) => r.id === id)) ||
+    null
+  )
 }
 const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, role: u.role, prefs: u.prefs }
 
@@ -228,11 +324,11 @@ export const api = {
     const u = requireUser()
     return db()
       .inventory.filter((i) => i.userId === u.id)
-      .map((i) => ({ ...i, name: ingredientById[i.ingredientId]?.name, emoji: ingredientById[i.ingredientId]?.emoji, category: ingredientById[i.ingredientId]?.category }))
+      .map((i) => ({ ...i, name: i.label || ingredientById[i.ingredientId]?.name, emoji: ingredientById[i.ingredientId]?.emoji, category: ingredientById[i.ingredientId]?.category }))
       .sort((a, b) => daysLeft(a.expiryDate) - daysLeft(b.expiryDate))
   },
 
-  // POST /inventory  (accepts an array so a photo scan can add several items at once)
+  // POST /inventory  (accepts an array so several items can be added at once)
   async addItems(items) {
     await wait()
     const u = requireUser()
@@ -287,6 +383,7 @@ export const api = {
       id: uid(),
       userId: u.id,
       ingredientId: item.ingredientId,
+      label: item.label,
       quantityKg: +toKg(item.ingredientId, item.quantity, item.unit).toFixed(3),
       action: 'discarded',
       reason,
@@ -298,27 +395,27 @@ export const api = {
   },
 
   // -------------------------------------------------------------------------
-  // Vision (FR3) — POST /vision/detect (multipart image)
-  // The backend runs YOLOv8n. Until then this returns plausible detections:
-  // any ingredient named in the file name is detected with high confidence,
-  // plus a couple of others, one of them below the 0.5 threshold (FR3.4).
+  // Barcodes (FR3) — GET /products/barcode/{code}
+  // The backend looks the code up in a public product database (e.g. Open Food Facts)
+  // and maps it to an ingredient. Codes a user entered by hand are remembered for them.
+  // Returns { found, code, product? } — product = { name, brand, ingredientId, pack: [qty, unit] }
   // -------------------------------------------------------------------------
-  async detect(file) {
-    await wait(1400)
-    const fname = (file?.name || '').toLowerCase()
-    const named = INGREDIENTS.filter((i) => [i.name, ...i.aliases].some((n) => fname.includes(n.toLowerCase().split(' ')[0])))
-    const common = ['tomato', 'onion', 'potato', 'green-chilli', 'lemon', 'carrot', 'capsicum', 'banana', 'coriander', 'spinach']
-    const seed = [...fname].reduce((s, c) => s + c.charCodeAt(0), file?.size || 7)
-    const picks = []
-    for (let k = 0; picks.length < 3 && k < 20; k++) {
-      const id = common[(seed + k * 3) % common.length]
-      if (!picks.includes(id) && !named.some((n) => n.id === id)) picks.push(id)
-    }
-    const highs = named.slice(0, 2).map((i) => ({ ingredientId: i.id, confidence: 0.9 + (seed % 9) / 100 }))
-    const others = picks.slice(0, Math.max(1, 3 - highs.length)).map((id, k) => ({ ingredientId: id, confidence: [0.88, 0.71][k] }))
-    const unsure = { ingredientId: picks[2], confidence: 0.42 } // always show one below the threshold
-    const detections = [...highs, ...others, unsure]
-    return { model: 'yolov8n-recook (mock)', detections }
+  async lookupBarcode(code) {
+    await wait(700)
+    const u = requireUser()
+    const clean = String(code).replace(/\D/g, '')
+    const mine = db().customBarcodes?.[u.id]?.[clean]
+    const product = mine || MOCK_PRODUCTS[clean]
+    return product ? { found: true, code: clean, product, source: mine ? 'you' : 'database' } : { found: false, code: clean }
+  },
+
+  // POST /products/barcode  — remember a code the database didn't know
+  async saveBarcode(code, product) {
+    const u = requireUser()
+    const d = db()
+    d.customBarcodes = d.customBarcodes || {}
+    d.customBarcodes[u.id] = { ...(d.customBarcodes[u.id] || {}), [code]: product }
+    commit()
   },
 
   // -------------------------------------------------------------------------
@@ -328,9 +425,29 @@ export const api = {
   async recipes() {
     return db().recipes
   },
-  // GET /recipes/{id}
+  // GET /recipes/{id}  (also finds the user's AI-generated recipes)
   async recipe(id) {
-    return db().recipes.find((r) => r.id === id) || null
+    return findRecipe(id)
+  },
+
+  // POST /recipes/generate  { force }  →  { recipes, generatedAt, model }
+  // The backend sends the kitchen (most urgent first), diet and household size to whichever
+  // LLM is configured (LLM_BASE_URL / LLM_API_KEY / LLM_MODEL) and validates the reply.
+  // Results are cached per user and regenerated automatically when the kitchen or diet changes.
+  async generateRecipes({ force = false } = {}) {
+    const u = requireUser()
+    const d = db()
+    const inv = d.inventory.filter((i) => i.userId === u.id && i.quantity > 0 && daysLeft(i.expiryDate) >= 0)
+    const key = JSON.stringify([inv.map((i) => i.ingredientId + i.expiryDate + i.quantity).sort(), u.prefs.diet, u.prefs.householdSize])
+    d.aiRecipes = d.aiRecipes || {}
+    const cached = d.aiRecipes[u.id]
+    if (cached && cached.key === key && !force) return cached
+    await wait(1200) // feels like a model call
+    const variant = force ? (cached?.variant || 0) + 1 : 0
+    const recipes = generateMockRecipes(inv, { diet: u.prefs.diet, householdSize: u.prefs.householdSize, variant })
+    d.aiRecipes[u.id] = { key, variant, recipes, generatedAt: new Date().toISOString(), model: 'mock-llm' }
+    commit()
+    return d.aiRecipes[u.id]
   },
 
   // GET /favourites, POST/DELETE /favourites/{recipeId}
@@ -343,6 +460,13 @@ export const api = {
     const d = db()
     const list = d.favourites[u.id] || []
     d.favourites[u.id] = list.includes(recipeId) ? list.filter((x) => x !== recipeId) : [...list, recipeId]
+    // keep a copy of a favourited AI recipe so it survives the next regeneration
+    if (recipeId.startsWith('ai_')) {
+      d.aiSaved = d.aiSaved || {}
+      const saved = d.aiSaved[u.id] || []
+      const r = findRecipe(recipeId)
+      if (r && !saved.some((x) => x.id === recipeId)) d.aiSaved[u.id] = [...saved, r]
+    }
     commit()
     return d.favourites[u.id]
   },
@@ -352,7 +476,7 @@ export const api = {
     await wait()
     const u = requireUser()
     const d = db()
-    const recipe = d.recipes.find((r) => r.id === recipeId)
+    const recipe = findRecipe(recipeId)
     if (!recipe) throw new Error('Recipe not found')
     const used = []
     for (const [ingId, qty, unit] of recipe.ingredients) {
@@ -386,7 +510,68 @@ export const api = {
   },
 
   // -------------------------------------------------------------------------
-  // Impact (FR7) — GET /impact/summary
+  // Leftover Loop — cooked food kept as inventory items with ingredientId 'leftover-dish'
+  // and a free-text label. Expiry, urgency, discard and impact all work as for any item.
+  // -------------------------------------------------------------------------
+  // POST /leftovers  { label, portions, storage, recipeId? }
+  async addLeftover({ label, portions, storage = 'fridge', recipeId = null }) {
+    const [item] = await api.addItems([{ ingredientId: 'leftover-dish', quantity: portions, unit: 'portions', storage, source: 'leftover' }])
+    const d = db()
+    const stored = d.inventory.find((i) => i.id === item.id)
+    Object.assign(stored, { label: label.trim() || 'Leftovers', recipeId })
+    commit()
+    return stored
+  },
+
+  // POST /leftovers/{id}/eaten  { portions }
+  // Not logged as "cooked" again: its ingredients were already counted when the dish was cooked.
+  async eatLeftover(id, portions = 1) {
+    const u = requireUser()
+    const d = db()
+    const item = d.inventory.find((i) => i.id === id && i.userId === u.id)
+    if (!item) throw new Error('Leftover not found')
+    item.quantity = +(item.quantity - portions).toFixed(2)
+    d.logs.push({ id: uid(), userId: u.id, ingredientId: 'leftover-dish', label: item.label, quantityKg: 0, action: 'eaten', reason: null, recipeId: item.recipeId || null, at: new Date().toISOString() })
+    d.inventory = d.inventory.filter((i) => i.quantity > 0)
+    commit()
+  },
+
+  // -------------------------------------------------------------------------
+  // Smart buying advice — GET /insights/buying
+  // From the last 4 weeks of logs: how much of each ingredient you actually use per week,
+  // and what share you threw away. Used on the shopping list to suggest how much to buy.
+  // -------------------------------------------------------------------------
+  async buyingAdvice() {
+    const u = requireUser()
+    const since = addDays(today(), -28)
+    const per = {}
+    for (const l of db().logs) {
+      if (l.userId !== u.id || new Date(l.at) < since || !ingredientById[l.ingredientId] || l.ingredientId === 'leftover-dish') continue
+      const p = (per[l.ingredientId] ||= { used: 0, wasted: 0, discards: 0 })
+      if (l.action === 'cooked') p.used += l.quantityKg
+      if (l.action === 'discarded') {
+        p.wasted += l.quantityKg
+        p.discards++
+      }
+    }
+    const advice = {}
+    for (const [id, p] of Object.entries(per)) {
+      const total = p.used + p.wasted
+      if (total <= 0) continue
+      const ing = ingredientById[id]
+      const weekly = fromKg(id, p.used / 4)
+      advice[id] = {
+        ingredientId: id,
+        usedPerWeek: weekly,
+        wasteShare: +(p.wasted / total).toFixed(2),
+        discards: p.discards,
+        buyLess: p.discards > 0 && p.wasted / total >= 0.25,
+        name: ing.name,
+      }
+    }
+    return advice
+  },
+
   // -------------------------------------------------------------------------
   async logs() {
     const u = requireUser()
@@ -450,8 +635,7 @@ export const api = {
       recipes: d.recipes.length,
       kgCooked: cooked,
       kgWasted: wasted,
-      // model metrics come from the training pipeline in Milestone 3; placeholders shown until then
-      model: { name: 'yolov8n-recook', map50: null, classes: INGREDIENTS.length },
+      barcodes: Object.keys(MOCK_PRODUCTS).length + Object.values(d.customBarcodes || {}).reduce((n, m) => n + Object.keys(m).length, 0),
     }
   },
   async adminUpdateShelf(ingredientId, shelf) {

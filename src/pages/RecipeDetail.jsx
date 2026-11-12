@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth'
 import { STAPLES, ingredientById } from '../lib/data'
 import { dietConflicts, rankRecipes } from '../lib/ranker'
 import { ExpiryBadge, Modal, Toast } from '../components/ui'
+import { LeftoverForm } from '../components/Leftovers'
 
 export default function RecipeDetail() {
   const { id } = useParams()
@@ -16,6 +17,7 @@ export default function RecipeDetail() {
   const [favs, setFavs] = useState([])
   const [confirm, setConfirm] = useState(false)
   const [toast, setToast] = useState('')
+  const [askLeftover, setAskLeftover] = useState(false)
 
   const load = () =>
     Promise.all([api.recipe(id), api.inventory(), api.favourites()]).then(([r, i, f]) => {
@@ -51,6 +53,11 @@ export default function RecipeDetail() {
             <span className="inline-flex items-center gap-1.5"><Users size={15} /> Serves {recipe.serves}</span>
             <span>{recipe.difficulty}</span>
           </div>
+          {recipe.ai && (
+            <p className="mt-4 rounded-xl bg-leaf-50 px-4 py-3 text-sm text-leaf-900">
+              ✨ Made by AI for your kitchen{recipe.why ? ` — ${recipe.why}` : '.'} Check quantities and cooking times as you go.
+            </p>
+          )}
           {conflicts.length > 0 && (
             <p className="mt-4 rounded-xl bg-turmeric-50 px-4 py-3 text-sm text-turmeric-600">Heads up: this has {conflicts.join(' and ')}, which your diet settings exclude.</p>
           )}
@@ -165,13 +172,29 @@ export default function RecipeDetail() {
             onClick={async () => {
               await api.markCooked(recipe.id)
               setConfirm(false)
-              setToast('Logged! Your impact dashboard is updated.')
+              setAskLeftover(true)
               load()
             }}
           >
             <Check size={16} /> Confirm
           </button>
         </div>
+      </Modal>
+      <Modal open={askLeftover} onClose={() => { setAskLeftover(false); setToast('Logged! Your impact dashboard is updated.') }} title="Logged! Anything left over?">
+        <p className="mb-4 text-sm text-ink-soft">Save what’s left and we’ll remind you before it goes off, with ideas to reuse it.</p>
+        <LeftoverForm
+          defaultLabel={recipe.title}
+          recipeId={recipe.id}
+          skipLabel="No leftovers"
+          onSkip={() => {
+            setAskLeftover(false)
+            setToast('Logged! Your impact dashboard is updated.')
+          }}
+          onSaved={() => {
+            setAskLeftover(false)
+            setToast('Leftovers saved to your kitchen.')
+          }}
+        />
       </Modal>
       <Toast message={toast} onDone={() => setToast('')} />
       <div className="mt-10 text-sm">

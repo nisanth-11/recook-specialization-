@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { daysLeft, itemUrgency } from '../lib/ranker'
 import { EmptyState, ExpiryBadge, Modal, PageHeader, Toast, UrgencyBar } from '../components/ui'
 import ItemForm from '../components/ItemForm'
+import LeftoverPanel, { LeftoverIdeas } from '../components/Leftovers'
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -40,6 +41,7 @@ export default function Inventory() {
     for (const i of items || []) {
       const l = daysLeft(i.expiryDate)
       if (l < 0) c.expired++
+      else if (i.ingredientId === 'leftover-dish') continue
       else {
         c.all++
         c[i.storage]++
@@ -54,6 +56,7 @@ export default function Inventory() {
     if (q && !i.name.toLowerCase().includes(q.toLowerCase())) return false
     if (filter === 'expired') return l < 0
     if (l < 0) return false // FR6.3: past-date items live in "Check these", not the main list
+    if (i.ingredientId === 'leftover-dish') return false // shown in the Leftovers section
     if (filter === 'soon') return l <= 3
     if (['fridge', 'room', 'freezer'].includes(filter)) return i.storage === filter
     return true
@@ -102,6 +105,15 @@ export default function Inventory() {
         </div>
       </div>
 
+      {items && filter !== 'expired' && !q && (
+        <LeftoverPanel
+          items={items.filter((i) => i.ingredientId === 'leftover-dish' && daysLeft(i.expiryDate) >= 0)}
+          onChange={refresh}
+          onDiscard={setDiscarding}
+          onToast={setToast}
+        />
+      )}
+
       {filter === 'expired' && visible.length > 0 && (
         <p className="mb-3 rounded-xl bg-turmeric-50 px-4 py-3 text-sm text-turmeric-600">
           These are past their date. Many foods are still fine for a while after, so look and smell before throwing them away. If something has gone bad, log it as discarded so your impact numbers stay honest.
@@ -114,7 +126,7 @@ export default function Inventory() {
         <EmptyState
           icon={Refrigerator}
           title={items.length === 0 ? 'Your kitchen is empty' : 'Nothing here'}
-          body={items.length === 0 ? 'Add what you bought today. Scanning a photo is the quickest way.' : 'No items match this filter.'}
+          body={items.length === 0 ? 'Add what you bought today. Scanning a barcode is the quickest way.' : 'No items match this filter.'}
           action={items.length === 0 && <button className="btn-primary" onClick={() => setAdding(true)}><Plus size={16} /> Add your first item</button>}
         />
       ) : (
@@ -125,7 +137,7 @@ export default function Inventory() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="font-semibold">{i.name}</span>
-                  {i.source === 'photo' && <span className="chip bg-leaf-50 px-1.5 py-0 text-[10px] text-leaf-700">scanned</span>}
+                  {(i.source === 'barcode' || i.source === 'photo') && <span className="chip bg-leaf-50 px-1.5 py-0 text-[10px] text-leaf-700">scanned</span>}
                 </div>
                 <div className="text-xs text-ink-faint">
                   {i.quantity} {i.unit} · {i.storage} · bought {new Date(i.purchaseDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
@@ -218,7 +230,13 @@ export default function Inventory() {
             </button>
           ))}
         </div>
-        {discarding && daysLeft(discarding.expiryDate) >= 0 && (
+        {discarding?.ingredientId === 'leftover-dish' && daysLeft(discarding.expiryDate) >= 0 && (
+          <div className="mt-5">
+            <p className="mb-2 text-sm font-semibold text-leaf-700">Wait, it’s still good. Try one of these:</p>
+            <LeftoverIdeas item={discarding} />
+          </div>
+        )}
+        {discarding && discarding.ingredientId !== 'leftover-dish' && daysLeft(discarding.expiryDate) >= 0 && (
           <Link to="/app/recipes" className="mt-4 block rounded-xl bg-leaf-50 px-4 py-3 text-sm font-semibold text-leaf-700 hover:bg-leaf-100">
             Wait, show me recipes that use it →
           </Link>
