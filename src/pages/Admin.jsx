@@ -12,6 +12,7 @@ export default function Admin() {
   const [ings, setIngs] = useState([])
   const [recipes, setRecipes] = useState([])
   const [adding, setAdding] = useState(false)
+  const [deleting, setDeleting] = useState(null)
   const [toast, setToast] = useState('')
 
   const load = () =>
@@ -26,14 +27,14 @@ export default function Admin() {
 
   return (
     <div>
-      <PageHeader title="Admin" subtitle="Manage the reference data the AI uses (FR9)." />
+      <PageHeader title="Admin" subtitle="Shelf lives and recipes that everyone sees." />
 
       {stats && (
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat label="Users" value={stats.users} icon={Users} tone="ink" />
           <Stat label="Recipes" value={stats.recipes} icon={BookOpen} tone="leaf" />
           <Stat label="Food used / wasted" value={`${stats.kgCooked.toFixed(0)} / ${stats.kgWasted.toFixed(0)} kg`} sub="all users, all time" tone="turmeric" />
-          <Stat label="Barcodes known" value={stats.barcodes} sub="mock database + codes users added" icon={Barcode} tone="tomato" />
+          <Stat label="Barcodes known" value={stats.barcodes} sub="product list, Open Food Facts and codes users added" icon={Barcode} tone="tomato" />
         </div>
       )}
 
@@ -73,6 +74,10 @@ export default function Admin() {
                         onBlur={async (e) => {
                           const v = Number(e.target.value)
                           if (v === i.shelf[k]) return
+                          if (e.target.value === '' || !Number.isInteger(v) || v < 0 || v > 3650) {
+                            e.target.value = i.shelf[k]
+                            return setToast('Use a whole number of days')
+                          }
                           await api.adminUpdateShelf(i.id, { ...i.shelf, [k]: v })
                           setToast(`${i.name} updated`)
                           load()
@@ -106,11 +111,7 @@ export default function Admin() {
                 <button
                   className="btn-ghost p-2 hover:bg-tomato-50 hover:text-tomato-600"
                   aria-label={`Delete ${r.title}`}
-                  onClick={async () => {
-                    await api.adminDeleteRecipe(r.id)
-                    setToast('Recipe removed')
-                    load()
-                  }}
+                  onClick={() => setDeleting(r)}
                 >
                   <Trash2 size={16} />
                 </button>
@@ -130,6 +131,23 @@ export default function Admin() {
             load()
           }}
         />
+      </Modal>
+      <Modal open={!!deleting} onClose={() => setDeleting(null)} title={`Delete ${deleting?.title || ''}?`}>
+        <p className="text-sm text-ink-soft">It disappears from the recipe book for everyone, including people who saved it. This can’t be undone.</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button className="btn-ghost" onClick={() => setDeleting(null)}>Cancel</button>
+          <button
+            className="btn-danger"
+            onClick={async () => {
+              await api.adminDeleteRecipe(deleting.id)
+              setDeleting(null)
+              setToast('Recipe removed')
+              load()
+            }}
+          >
+            <Trash2 size={16} /> Delete recipe
+          </button>
+        </div>
       </Modal>
       <Toast message={toast} onDone={() => setToast('')} />
     </div>
@@ -168,11 +186,11 @@ function RecipeForm({ onSubmit, onCancel }) {
         <div className="grid grid-cols-3 gap-2">
           <div>
             <label className="label" htmlFor="rtm">Min</label>
-            <input id="rtm" type="number" className="input" value={f.time} onChange={set('time')} />
+            <input id="rtm" type="number" min="1" max="600" required className="input" value={f.time} onChange={set('time')} />
           </div>
           <div>
             <label className="label" htmlFor="rs">Serves</label>
-            <input id="rs" type="number" className="input" value={f.serves} onChange={set('serves')} />
+            <input id="rs" type="number" min="1" max="20" required className="input" value={f.serves} onChange={set('serves')} />
           </div>
           <div>
             <label className="label" htmlFor="rd">Level</label>
@@ -194,7 +212,7 @@ function RecipeForm({ onSubmit, onCancel }) {
                   <option key={i.id} value={i.id}>{i.name}</option>
                 ))}
               </select>
-              <input type="number" step="any" className="input w-20" value={r[1]} onChange={(e) => setRows(rows.map((x, j) => (j === k ? [x[0], e.target.value, x[2]] : x)))} aria-label="Quantity" />
+              <input type="number" step="any" min="0.01" required className="input w-20" value={r[1]} onChange={(e) => setRows(rows.map((x, j) => (j === k ? [x[0], e.target.value, x[2]] : x)))} aria-label="Quantity" />
               <span className="w-14 self-center text-xs text-ink-soft">{r[2]}</span>
               <button type="button" className="btn-ghost p-2" onClick={() => setRows(rows.filter((_, j) => j !== k))} aria-label="Remove ingredient">
                 <Trash2 size={14} />

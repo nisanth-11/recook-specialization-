@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Pencil, Plus, ScanLine, Search, Trash2, Refrigerator } from 'lucide-react'
 import { api } from '../lib/api'
-import { daysLeft, itemUrgency } from '../lib/ranker'
+import { daysLeft, itemUrgency, unitLabel } from '../lib/ranker'
 import { EmptyState, ExpiryBadge, Modal, PageHeader, Toast, UrgencyBar } from '../components/ui'
 import ItemForm from '../components/ItemForm'
 import LeftoverPanel, { LeftoverIdeas } from '../components/Leftovers'
@@ -89,7 +89,7 @@ export default function Inventory() {
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
           <input className="input pl-9" placeholder="Search items" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search items" />
         </div>
-        <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0" role="tablist">
+        <div className="-mx-4 no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0" role="tablist">
           {FILTERS.map((f) => (
             <button
               key={f.id}
@@ -140,7 +140,7 @@ export default function Inventory() {
                   {(i.source === 'barcode' || i.source === 'photo') && <span className="chip bg-leaf-50 px-1.5 py-0 text-[10px] text-leaf-700">scanned</span>}
                 </div>
                 <div className="text-xs text-ink-faint">
-                  {i.quantity} {i.unit} · {i.storage} · bought {new Date(i.purchaseDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                  {i.quantity} {unitLabel(i.quantity, i.unit)} · {i.storage} · bought {new Date(i.purchaseDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
                 </div>
                 <div className="mt-1.5 flex items-center gap-2">
                   <div className="w-full max-w-[14rem]">

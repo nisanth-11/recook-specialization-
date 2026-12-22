@@ -23,6 +23,8 @@ export default function Recipes() {
   const [explain, setExplain] = useState(false)
   const [ai, setAi] = useState({ status: 'loading', recipes: [] })
 
+  const [saved, setSaved] = useState([]) // favourites that are in neither list (older AI ideas)
+
   const loadAi = (force = false) => {
     setAi((a) => ({ ...a, status: 'loading' }))
     api
@@ -42,13 +44,22 @@ export default function Recipes() {
 
   const ranked = useMemo(() => rankRecipes(all, inv, { prefs: user.prefs.diet }), [all, inv, user])
   const aiRanked = useMemo(() => rankRecipes(ai.recipes, inv, { prefs: user.prefs.diet }), [ai.recipes, inv, user])
+  useEffect(() => {
+    if (ai.status === 'loading' || !all.length) return
+    const known = new Set([...all, ...ai.recipes].map((r) => r.id))
+    Promise.all(favs.filter((id) => !known.has(id)).map((id) => api.recipe(id))).then((rs) => setSaved(rs.filter(Boolean)))
+  }, [favs, all, ai])
+  const favList = useMemo(
+    () => rankRecipes([...ai.recipes, ...all, ...saved].filter((r, i, a) => favs.includes(r.id) && a.findIndex((x) => x.id === r.id) === i), inv, { prefs: user.prefs.diet, includeUnmatched: true }),
+    [ai.recipes, all, saved, favs, inv, user]
+  )
   const matchesQ = (r) => !q || r.title.toLowerCase().includes(q.toLowerCase()) || r.cuisine.toLowerCase().includes(q.toLowerCase())
   const aiList = aiRanked.filter(matchesQ)
 
   let list = ranked.filter(matchesQ)
   if (sort === 'match') list = [...list].sort((a, b) => a.missing.length - b.missing.length || b.match - a.match)
   if (sort === 'time') list = [...list].sort((a, b) => a.time - b.time)
-  if (sort === 'fav') list = [...aiList, ...list].filter((r) => favs.includes(r.id))
+  if (sort === 'fav') list = favList.filter(matchesQ)
 
   return (
     <div>
@@ -59,7 +70,7 @@ export default function Recipes() {
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint" />
           <input className="input pl-9" placeholder="Search recipes" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search recipes" />
         </div>
-        <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0">
+        <div className="-mx-4 no-scrollbar flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0">
           {SORTS.map((s) => (
             <button key={s.id} onClick={() => setSort(s.id)} aria-pressed={sort === s.id} className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-semibold transition ${sort === s.id ? 'bg-leaf-700 text-cream' : 'bg-paper text-ink-soft ring-1 ring-line hover:ring-leaf-300'}`}>
               {s.label}
@@ -128,7 +139,7 @@ export default function Recipes() {
 
       {sort !== 'fav' && list.length > 0 && <h2 className="mb-3 text-lg font-bold">From our recipe book</h2>}
       {list.length === 0 ? (
-        <EmptyState icon={ChefHat} title={sort === 'fav' ? 'No favourites yet' : 'No recipes found'} body={sort === 'fav' ? 'Tap the heart on a recipe to save it here.' : 'Add more items to your kitchen to unlock recipes.'} />
+        <EmptyState icon={ChefHat} title={q ? 'No recipes found' : sort === 'fav' ? 'No favourites yet' : 'No recipes yet'} body={q ? 'Try a different search.' : sort === 'fav' ? 'Tap the heart on a recipe to save it here.' : 'Add more items to your kitchen to unlock recipes.'} />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((r) => (

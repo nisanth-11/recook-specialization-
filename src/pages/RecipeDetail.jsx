@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Check, Clock, Heart, ShoppingBasket, Users, X } from 'lucide-react'
+import { ArrowLeft, Check, ChefHat, Clock, Heart, Minus, Plus, ShoppingBasket, Users, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { STAPLES, ingredientById } from '../lib/data'
-import { dietConflicts, rankRecipes } from '../lib/ranker'
-import { ExpiryBadge, Modal, Toast } from '../components/ui'
+import { daysLeft, dietConflicts, rankRecipes, unitLabel } from '../lib/ranker'
+import { EmptyState, ExpiryBadge, Modal, Toast } from '../components/ui'
 import { LeftoverForm } from '../components/Leftovers'
 
 export default function RecipeDetail() {
   const { id } = useParams()
   const nav = useNavigate()
   const { user } = useAuth()
-  const [recipe, setRecipe] = useState(null)
+  const [recipe, setRecipe] = useState(undefined) // undefined = loading, null = not found
+  const [servings, setServings] = useState(2)
+  const [cooking, setCooking] = useState(false)
   const [inv, setInv] = useState([])
   const [favs, setFavs] = useState([])
   const [confirm, setConfirm] = useState(false)
@@ -24,19 +26,27 @@ export default function RecipeDetail() {
       setRecipe(r)
       setInv(i)
       setFavs(f)
+      return r
     })
   useEffect(() => {
-    load()
+    setRecipe(undefined)
+    load().then((r) => r && setServings(r.serves))
   }, [id])
 
-  if (recipe === null) return <div className="card h-96 animate-pulse" />
+  if (recipe === null)
+    return (
+      <EmptyState icon={ChefHat} title="We can’t find that recipe" body="It may have been removed, or it was an older idea for your kitchen." action={<Link to="/app/recipes" className="btn-primary">See all recipes</Link>} />
+    )
+  if (!recipe) return <div className="card h-96 animate-pulse" />
 
+  const factor = servings / recipe.serves
+  const scaled = (qty) => +(qty * factor).toFixed(2)
   const ranked = rankRecipes([recipe], inv, { prefs: [] })[0]
   const have = new Set(ranked?.have || [])
   const missing = recipe.ingredients.filter(([iid]) => !have.has(iid)).map(([iid]) => iid)
   const conflicts = dietConflicts(recipe, user.prefs.diet)
   const fav = favs.includes(recipe.id)
-  const itemFor = (iid) => inv.filter((i) => i.ingredientId === iid).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))[0]
+  const itemFor = (iid) => inv.filter((i) => i.ingredientId === iid && daysLeft(i.expiryDate) >= 0).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))[0]
 
   return (
     <div>
@@ -50,7 +60,12 @@ export default function RecipeDetail() {
           <h1 className="mt-1 text-3xl font-extrabold text-leaf-900 sm:text-4xl">{recipe.title}</h1>
           <div className="mt-3 flex flex-wrap gap-4 text-sm text-ink-soft">
             <span className="inline-flex items-center gap-1.5"><Clock size={15} /> {recipe.time} min</span>
-            <span className="inline-flex items-center gap-1.5"><Users size={15} /> Serves {recipe.serves}</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Users size={15} /> Serves
+              <button className="btn-secondary h-7 w-7 rounded-lg p-0" onClick={() => setServings((s) => Math.max(1, s - 1))} aria-label="Fewer servings"><Minus size={13} /></button>
+              <span className="w-5 text-center font-semibold text-ink" aria-live="polite">{servings}</span>
+              <button className="btn-secondary h-7 w-7 rounded-lg p-0" onClick={() => setServings((s) => Math.min(recipe.serves * 10, 12, s + 1))} aria-label="More servings"><Plus size={13} /></button>
+            </span>
             <span>{recipe.difficulty}</span>
           </div>
           {recipe.ai && (
@@ -108,7 +123,7 @@ export default function RecipeDetail() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-semibold">{ing?.emoji} {ing?.name}</div>
-                      <div className="text-xs text-ink-faint">{qty} {unit}</div>
+                      <div className="text-xs text-ink-faint">{scaled(qty)} {unitLabel(scaled(qty), unit)}</div>
                     </div>
                     {ok && item ? <ExpiryBadge expiryDate={item.expiryDate} /> : <span className="text-xs font-semibold text-tomato-600">Missing</span>}
                   </li>
@@ -161,7 +176,7 @@ export default function RecipeDetail() {
             .map(([iid, qty, unit]) => (
               <li key={iid} className="flex justify-between rounded-lg bg-cream px-3 py-2">
                 <span>{ingredientById[iid]?.emoji} {ingredientById[iid]?.name}</span>
-                <span className="font-semibold">−{qty} {unit}</span>
+                <span className="font-semibold">−{scaled(qty)} {unitLabel(scaled(qty), unit)}</span>
               </li>
             ))}
         </ul>
@@ -169,11 +184,17 @@ export default function RecipeDetail() {
           <button className="btn-ghost" onClick={() => setConfirm(false)}>Cancel</button>
           <button
             className="btn-primary"
+            disabled={cooking}
             onClick={async () => {
-              await api.markCooked(recipe.id)
-              setConfirm(false)
-              setAskLeftover(true)
-              load()
+              setCooking(true) // a double click must not take the food out twice
+              try {
+                await api.markCooked(recipe.id, factor)
+                setConfirm(false)
+                setAskLeftover(true)
+                load()
+              } finally {
+                setCooking(false)
+              }
             }}
           >
             <Check size={16} /> Confirm

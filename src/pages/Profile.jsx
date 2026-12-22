@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Bell, Check, LogOut, RotateCcw } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, USE_MOCK } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { DIET_OPTIONS } from '../lib/data'
 import { PageHeader, Toast } from '../components/ui'
@@ -19,6 +19,7 @@ export default function Profile() {
   const toggleDiet = (id) => setPrefs((p) => ({ ...p, diet: p.diet.includes(id) ? p.diet.filter((d) => d !== id) : [...p.diet, id] }))
 
   async function save() {
+    if (!name.trim()) return setToast('Please enter your name')
     await api.updateProfile({ name })
     const u = await api.updatePrefs(prefs)
     setUser(u)
@@ -102,8 +103,11 @@ export default function Profile() {
           </button>
         </div>
 
+        {!welcome && user.email !== 'demo@recook.app' && <PasswordForm onSaved={() => setToast('Password changed')} />}
+
         <section className="border-t border-line pt-5">
           <div className="flex flex-wrap gap-2">
+            {(USE_MOCK || user.email === 'demo@recook.app') && (
             <button
               className="btn-ghost text-xs"
               onClick={async () => {
@@ -114,6 +118,7 @@ export default function Profile() {
             >
               <RotateCcw size={14} /> Reset demo data
             </button>
+            )}
             <button
               className="btn-ghost text-xs lg:hidden"
               onClick={async () => {
@@ -128,5 +133,42 @@ export default function Profile() {
       </div>
       <Toast message={toast} onDone={() => setToast('')} />
     </div>
+  )
+}
+
+function PasswordForm({ onSaved }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [error, setError] = useState('')
+
+  async function submit(e) {
+    e.preventDefault()
+    setError('')
+    try {
+      await api.changePassword(current, next)
+      setCurrent('')
+      setNext('')
+      onSaved()
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  return (
+    <form className="card p-5" onSubmit={submit}>
+      <h2 className="font-bold">Change password</h2>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="pw-now">Current password</label>
+          <input id="pw-now" type="password" className="input" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
+        </div>
+        <div>
+          <label className="label" htmlFor="pw-new">New password</label>
+          <input id="pw-new" type="password" className="input" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={6} maxLength={72} required />
+        </div>
+      </div>
+      {error && <p className="mt-3 rounded-lg bg-tomato-50 px-3 py-2 text-sm text-tomato-600">{error}</p>}
+      <button className="btn-secondary mt-4">Change password</button>
+    </form>
   )
 }

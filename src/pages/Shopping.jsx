@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Plus, ShoppingBasket, Trash2, TrendingDown } from
 import { api } from '../lib/api'
 import { resolveIngredient, daysLeft } from '../lib/ranker'
 import { ingredientById } from '../lib/data'
-import { EmptyState, PageHeader } from '../components/ui'
+import { EmptyState, PageHeader, expiryText } from '../components/ui'
 
 export default function Shopping() {
   const [list, setList] = useState([])
@@ -20,11 +20,8 @@ export default function Shopping() {
     })
   }, [])
 
-  const amount = (a) => {
-    const { quantity, unit } = a.usedPerWeek
-    const u = quantity === 1 && ['pieces', 'cloves', 'portions'].includes(unit) ? unit.slice(0, -1) : unit
-    return `${quantity} ${u}`
-  }
+  const qty = ({ quantity, unit }) => `${quantity} ${quantity === 1 && ['pieces', 'cloves', 'portions'].includes(unit) ? unit.slice(0, -1) : unit}`
+  const amount = (a) => qty(a.usedPerWeek)
   // Most-wasted items first, for the "Buy smarter" card
   const buyLess = Object.values(advice).filter((a) => a.buyLess).sort((a, b) => b.wasteShare - a.wasteShare)
 
@@ -34,12 +31,12 @@ export default function Shopping() {
     e.preventDefault()
     const name = text.trim()
     if (!name) return
-    const ing = resolveIngredient(name)
+    const ing = resolveIngredient(name, { exact: true })
     // FR8.2: warn if it's already in the kitchen
     const have = ing && inKitchen(ing.id)
     const a = ing && advice[ing.id]
     const notes = []
-    if (have) notes.push(`You already have ${have.quantity} ${have.unit} of ${ing.name} (${daysLeft(have.expiryDate)} days left).`)
+    if (have) notes.push(`You already have ${qty(have)} of ${ing.name} (${expiryText(daysLeft(have.expiryDate)).toLowerCase()}).`)
     if (a?.buyLess) notes.push(`You threw away ${Math.round(a.wasteShare * 100)}% of your ${ing.name.toLowerCase()} in the last 4 weeks. You use about ${amount(a)} a week, so that’s plenty.`)
     setWarn(notes.length ? notes.join(' ') + ' Added anyway.' : '')
     setList(ing ? await api.addToShopping([ing.id]) : await api.addCustomShopping(name))
@@ -106,7 +103,7 @@ export default function Shopping() {
                         </span>
                       )}
                     </span>
-                    {have && <span className="chip shrink-0 bg-turmeric-50 text-turmeric-600">Already have {have.quantity} {have.unit}</span>}
+                    {have && <span className="chip shrink-0 bg-turmeric-50 text-turmeric-600">Already have {qty(have)}</span>}
                   </li>
                 )
               })}

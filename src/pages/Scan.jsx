@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Camera, Check, CircleHelp, Keyboard, Loader2, PackageSearch, ScanBarcode, X } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, USE_MOCK } from '../lib/api'
 import { ingredientById } from '../lib/data'
 import { SAMPLE_CODES } from '../lib/barcodes'
-import { toISO, today } from '../lib/ranker'
+import { toISO, today, unitLabel } from '../lib/ranker'
 import { PageHeader } from '../components/ui'
 import ItemForm from '../components/ItemForm'
 
@@ -14,7 +14,7 @@ const defaultStorage = (ingredientId) =>
     : ROOM_OK.includes(ingredientId) || ['Grain', 'Pulse'].includes(ingredientById[ingredientId]?.category) ? 'room'
     : 'fridge'
 
-const cameraSupported = () => typeof window !== 'undefined' && 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia
+const cameraSupported = () => !!navigator.mediaDevices?.getUserMedia // needs https or localhost
 
 // Barcode → product database → confirm → kitchen. Not found → enter it by hand (FR3, Use Case 1)
 export default function Scan() {
@@ -30,9 +30,14 @@ export default function Scan() {
     setError('')
     setCode(clean)
     setStage('looking')
-    const res = await api.lookupBarcode(clean)
-    setResult(res)
-    setStage(res.found ? 'found' : 'missing')
+    try {
+      const res = await api.lookupBarcode(clean)
+      setResult(res)
+      setStage(res.found ? 'found' : 'missing')
+    } catch (err) {
+      setError(err.message)
+      setStage('enter')
+    }
   }
 
   function reset() {
@@ -44,7 +49,13 @@ export default function Scan() {
 
   async function add(item, { rememberAs } = {}) {
     await api.addItems([{ ...item, source: rememberAs || result?.found ? 'barcode' : 'manual' }])
-    if (rememberAs) await api.saveBarcode(rememberAs, { name: ingredientById[item.ingredientId]?.name, brand: '', ingredientId: item.ingredientId, pack: [item.quantity, item.unit] })
+    if (rememberAs)
+      await api.saveBarcode(rememberAs, {
+        name: result?.product?.name || ingredientById[item.ingredientId]?.name,
+        brand: result?.product?.brand || '',
+        ingredientId: item.ingredientId,
+        pack: [item.quantity, item.unit],
+      })
     setAdded((a) => [{ key: Date.now(), name: result?.found ? result.product.name : ingredientById[item.ingredientId]?.name, emoji: ingredientById[item.ingredientId]?.emoji, quantity: item.quantity, unit: item.unit }, ...a])
     reset()
   }
@@ -134,7 +145,7 @@ export default function Scan() {
           {stage === 'found' && product && (
             <div>
               <div className="flex items-start gap-3 rounded-xl bg-leaf-50 p-4">
-                <span className="text-3xl" aria-hidden="true">{ingredientById[product.ingredientId]?.emoji}</span>
+                <span className="text-3xl" aria-hidden="true">{ingredientById[product.ingredientId]?.emoji || '📦'}</span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-leaf-700">
                     <Check size={14} /> {result.source === 'you' ? 'You added this barcode before' : 'Found in product database'}
@@ -142,25 +153,39 @@ export default function Scan() {
                   <div className="mt-0.5 font-bold">{product.name}</div>
                   <div className="text-xs text-ink-soft">
                     {product.brand && `${product.brand} · `}
-                    {product.pack[0]} {product.pack[1]} · counts as <span className="font-semibold">{ingredientById[product.ingredientId]?.name}</span>
+                    {product.pack && `${product.pack[0]} ${product.pack[1]} · `}
+                    {product.ingredientId ? (
+                      <>counts as <span className="font-semibold">{ingredientById[product.ingredientId]?.name}</span></>
+                    ) : (
+                      'not matched to an ingredient yet'
+                    )}
                   </div>
                   <div className="mt-1 font-mono text-[11px] text-ink-faint">{result.code}</div>
                 </div>
               </div>
-              <p className="mt-4 mb-3 text-sm text-ink-soft">Check the details, then add it.</p>
-              <ItemForm
-                key={result.code}
-                initial={{
-                  ingredientId: product.ingredientId,
-                  quantity: product.pack[0],
-                  unit: product.pack[1],
-                  storage: defaultStorage(product.ingredientId),
-                  purchaseDate: toISO(today()),
-                  expiryDate: api.estimateExpiry(product.ingredientId, defaultStorage(product.ingredientId), toISO(today())),
-                }}
-                onSubmit={(item) => add(item)}
-                onCancel={reset}
-              />
+              {!product.ingredientId ? (
+                <>
+                  <p className="mt-4 mb-3 text-sm text-ink-soft">Which ingredient is this? Pick it once and we’ll remember it for this barcode.</p>
+                  <ItemForm key={'u' + result.code} onSubmit={(item) => add(item, { rememberAs: result.code })} onCancel={reset} />
+                </>
+              ) : (
+                <>
+                  <p className="mt-4 mb-3 text-sm text-ink-soft">{product.pack ? 'Check the details, then add it.' : 'We don’t know the pack size, so fill in the quantity from the label.'}</p>
+                  <ItemForm
+                    key={result.code}
+                    initial={{
+                      ingredientId: product.ingredientId,
+                      quantity: product.pack?.[0] ?? (['g', 'ml'].includes(ingredientById[product.ingredientId]?.unit) ? '' : 1),
+                      unit: product.pack?.[1] ?? ingredientById[product.ingredientId]?.unit,
+                      storage: defaultStorage(product.ingredientId),
+                      purchaseDate: toISO(today()),
+                      expiryDate: api.estimateExpiry(product.ingredientId, defaultStorage(product.ingredientId), toISO(today())),
+                    }}
+                    onSubmit={(item) => add(item)}
+                    onCancel={reset}
+                  />
+                </>
+              )}
             </div>
           )}
 
@@ -201,7 +226,7 @@ export default function Scan() {
                     <li key={a.key} className="flex items-center gap-2 text-sm">
                       <span aria-hidden="true">{a.emoji}</span>
                       <span className="min-w-0 flex-1 truncate font-semibold">{a.name}</span>
-                      <span className="text-ink-soft">{a.quantity} {a.unit}</span>
+                      <span className="text-ink-soft">{a.quantity} {unitLabel(a.quantity, a.unit)}</span>
                     </li>
                   ))}
                 </ul>
@@ -222,13 +247,40 @@ export default function Scan() {
       </div>
 
       <p className="mt-6 text-xs text-ink-faint">
-        Front-end demo: barcodes are looked up in a small sample database in the browser. Later this will use a public product database (GET /api/products/barcode/&#123;code&#125;).
+        {USE_MOCK
+          ? 'Offline demo: barcodes are looked up in a small sample database in the browser.'
+          : 'Barcodes are looked up in our product list, then in Open Food Facts, a free public food database.'}
       </p>
     </div>
   )
 }
 
-// Live camera scanning with the browser's built-in BarcodeDetector (Chrome / Android).
+const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e']
+
+// Returns an async (video) => code | null. Uses the browser's own BarcodeDetector where there is one
+// (Chrome on Android and Mac); otherwise loads ZXing, so Windows, Firefox and iPhone work too.
+async function makeDetector() {
+  if ('BarcodeDetector' in window) {
+    // only ask for formats this browser supports (e.g. Chrome on Mac has no upc_a)
+    const supported = await window.BarcodeDetector.getSupportedFormats()
+    const formats = FORMATS.filter((f) => supported.includes(f))
+    if (formats.length) {
+      const detector = new window.BarcodeDetector({ formats })
+      return async (video) => (await detector.detect(video))[0]?.rawValue || null
+    }
+  }
+  const [{ BrowserMultiFormatOneDReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([import('@zxing/browser'), import('@zxing/library')])
+  const reader = new BrowserMultiFormatOneDReader(new Map([[DecodeHintType.POSSIBLE_FORMATS, FORMATS.map((f) => BarcodeFormat[f.toUpperCase()])]]))
+  const canvas = document.createElement('canvas')
+  return async (video) => {
+    canvas.width = video.videoWidth
+    canvas.height = video.videoHeight
+    canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0)
+    return reader.decodeFromCanvas(canvas).getText() // throws when the frame has no barcode
+  }
+}
+
+// Live camera scanning.
 function CameraScanner({ onCode, onClose }) {
   const videoRef = useRef(null)
   const onCodeRef = useRef(onCode)
@@ -241,27 +293,24 @@ function CameraScanner({ onCode, onClose }) {
     let stopped = false
     ;(async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } })
         if (stopped) return stream.getTracks().forEach((t) => t.stop())
         videoRef.current.srcObject = stream
         await videoRef.current.play()
         setMsg('Point the camera at the barcode')
-        // only ask for formats this browser supports (e.g. Chrome on Mac has no upc_a)
-        const supported = await window.BarcodeDetector.getSupportedFormats()
-        const formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e'].filter((f) => supported.includes(f))
-        if (!formats.length) throw new Error('No product barcode formats supported')
-        const detector = new window.BarcodeDetector({ formats })
+        const detect = await makeDetector()
+        if (stopped) return
         timer = setInterval(async () => {
           try {
-            const codes = await detector.detect(videoRef.current)
-            if (codes.length && !stopped) {
+            const code = await detect(videoRef.current)
+            if (code && !stopped) {
               stopped = true
               clearInterval(timer)
               stream.getTracks().forEach((t) => t.stop())
-              onCodeRef.current(codes[0].rawValue)
+              onCodeRef.current(code)
             }
           } catch {
-            /* frame not ready yet */
+            /* no barcode in this frame yet */
           }
         }, 300)
       } catch {

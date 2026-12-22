@@ -7,7 +7,16 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined) // undefined = still loading
 
   useEffect(() => {
-    api.me().then((u) => setUser(u || null))
+    api.me().then(
+      (u) => setUser(u || null),
+      (err) => {
+        setUser(null)
+        throw err // shown by ErrorBanner
+      }
+    )
+    const signedOut = () => setUser(null) // the session expired while the app was open
+    window.addEventListener('recook:signed-out', signedOut)
+    return () => window.removeEventListener('recook:signed-out', signedOut)
   }, [])
 
   const value = {

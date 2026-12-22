@@ -31,7 +31,7 @@ export default function ItemForm({ initial, onSubmit, onCancel, submitLabel = 'A
   function submit(e) {
     e.preventDefault()
     if (!match) return setError('Pick an ingredient from the list')
-    if (!(Number(quantity) > 0)) return setError('Quantity must be more than 0')
+    if (!(Number(quantity) > 0)) return setError('Enter a quantity more than 0')
     onSubmit({ ingredientId: match.id, quantity: Number(quantity), unit, storage, purchaseDate, expiryDate: expiryOverride || estimated })
   }
 

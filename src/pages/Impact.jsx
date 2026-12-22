@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Link } from 'react-router-dom'
 import { CloudOff, IndianRupee, Leaf, Trash2 } from 'lucide-react'
 import { api } from '../lib/api'
 import { ingredientById } from '../lib/data'
 import { addDays, today } from '../lib/ranker'
-import { PageHeader, Stat } from '../components/ui'
+import { EmptyState, PageHeader, Stat } from '../components/ui'
 
 const C = { cooked: '#3E8E50', wasted: '#E2552E', grid: '#E7E2D6', axis: '#8A958D' }
 const RANGES = [
@@ -30,7 +31,7 @@ function TooltipBox({ active, payload, label }) {
 }
 
 export default function Impact() {
-  const [logs, setLogs] = useState([])
+  const [logs, setLogs] = useState(null)
   const [weeks, setWeeks] = useState(6)
 
   useEffect(() => {
@@ -39,7 +40,7 @@ export default function Impact() {
 
   const data = useMemo(() => {
     const start = addDays(today(), -weeks * 7 + 1)
-    const inRange = logs.filter((l) => new Date(l.at) >= start)
+    const inRange = (logs || []).filter((l) => new Date(l.at) >= start)
     const cooked = inRange.filter((l) => l.action === 'cooked')
     const wasted = inRange.filter((l) => l.action === 'discarded')
     const sum = (arr, f = () => 1) => arr.reduce((s, l) => s + l.quantityKg * f(l), 0)
@@ -94,6 +95,15 @@ export default function Impact() {
   const firstRate = data.first && data.first.Cooked + data.first.Wasted ? data.first.Wasted / (data.first.Cooked + data.first.Wasted) : 0
   const lastRate = data.last && data.last.Cooked + data.last.Wasted ? data.last.Wasted / (data.last.Cooked + data.last.Wasted) : 0
   const totalReasons = Object.values(data.reasonMap).reduce((a, b) => a + b, 0) || 1
+
+  if (logs === null) return <div className="card h-96 animate-pulse" />
+  if (logs.length === 0)
+    return (
+      <div>
+        <PageHeader title="Your impact" subtitle="Food you cooked versus food you threw away, from what you’ve logged." />
+        <EmptyState icon={Leaf} title="Nothing logged yet" body="Cook a recipe and tap “I cooked this”. Your food saved, money and CO₂e show up here." action={<Link to="/app/recipes" className="btn-primary">Find something to cook</Link>} />
+      </div>
+    )
 
   return (
     <div>

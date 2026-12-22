@@ -62,14 +62,15 @@ export function urgencyLevel(left) {
 const norm = (s) => s.toLowerCase().trim().replace(/[^a-z\s]/g, '').replace(/\s+/g, ' ')
 const singular = (s) => s.replace(/(ies)$/, 'y').replace(/(oes)$/, 'o').replace(/s$/, '')
 
-export function resolveIngredient(text) {
+// exact: only whole names count, so "tomato ketchup" isn't taken for tomato.
+export function resolveIngredient(text, { exact = false } = {}) {
   const q = singular(norm(text))
   if (!q) return null
   let best = null
   for (const ing of INGREDIENTS) {
     const names = [ing.name, ...ing.aliases].map((n) => singular(norm(n)))
     if (names.includes(q)) return ing
-    if (!best && names.some((n) => n.startsWith(q) || q.startsWith(n))) best = ing
+    if (!exact && !best && names.some((n) => n.startsWith(q) || q.startsWith(n))) best = ing
   }
   return best
 }
@@ -92,7 +93,7 @@ export function dietConflicts(recipe, prefs = []) {
 }
 
 // --- Ranking ------------------------------------------------------------------
-export function rankRecipes(recipes, inventory, { prefs = [], alpha = ALPHA } = {}) {
+export function rankRecipes(recipes, inventory, { prefs = [], alpha = ALPHA, includeUnmatched = false } = {}) {
   const usable = inventory.filter((i) => daysLeft(i.expiryDate) >= 0 && i.quantity > 0)
   const byIng = {}
   for (const item of usable) {
@@ -116,7 +117,7 @@ export function rankRecipes(recipes, inventory, { prefs = [], alpha = ALPHA } = 
         .sort((a, b) => a.left - b.left)
       return { ...r, match: M, urgency: U, score: S, have, missing, rescues }
     })
-    .filter((r) => r.have.length > 0)
+    .filter((r) => includeUnmatched || r.have.length > 0)
     .sort((a, b) => b.score - a.score)
 }
 
@@ -127,3 +128,19 @@ export function toKg(ingredientId, quantity, unit) {
   if (unit === 'kg' || unit === 'l') return quantity
   return (quantity * (ing?.gPerUnit ?? 100)) / 1000
 }
+
+// Use stock for a recipe → [amount taken in haveUnit, amount still needed in needUnit]
+export function takeFromStock(ingredientId, have, haveUnit, need, needUnit) {
+  if (haveUnit === needUnit) {
+    const take = Math.min(have, need)
+    return [take, need - take]
+  }
+  const haveKg = toKg(ingredientId, have, haveUnit)
+  const needKg = toKg(ingredientId, need, needUnit)
+  if (haveKg <= needKg) return [have, need * (1 - haveKg / needKg)]
+  return [(have * needKg) / haveKg, 0]
+}
+
+// '1 piece', '2 pieces'. Units that don't change (g, ml, kg) pass through.
+const SINGULAR = { pieces: 'piece', cloves: 'clove', portions: 'portion' }
+export const unitLabel = (quantity, unit) => (Number(quantity) === 1 && SINGULAR[unit]) || unit

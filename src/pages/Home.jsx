@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, Leaf, Plus, ScanLine, Trash2, Utensils } from 'lucide-react'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { daysLeft, rankRecipes } from '../lib/ranker'
+import { daysLeft, rankRecipes, unitLabel } from '../lib/ranker'
 import { ExpiryBadge, Stat } from '../components/ui'
 import RecipeCard from '../components/RecipeCard'
 
@@ -15,6 +15,7 @@ function greeting() {
 export default function Home() {
   const { user } = useAuth()
   const [items, setItems] = useState([])
+  const [loaded, setLoaded] = useState(false)
   const [recipes, setRecipes] = useState([])
   const [favs, setFavs] = useState([])
   const [month, setMonth] = useState({ cooked: 0, wasted: 0 })
@@ -22,6 +23,7 @@ export default function Home() {
   useEffect(() => {
     Promise.all([api.inventory(), api.recipes(), api.favourites(), api.logs()]).then(([inv, rec, f, logs]) => {
       setItems(inv)
+      setLoaded(true)
       setRecipes(rankRecipes(rec, inv, { prefs: user.prefs.diet }))
       setFavs(f)
       const since = Date.now() - 30 * 864e5
@@ -37,13 +39,17 @@ export default function Home() {
   const expired = items.filter((i) => daysLeft(i.expiryDate) < 0)
   const rate = month.cooked + month.wasted > 0 ? Math.round((month.cooked / (month.cooked + month.wasted)) * 100) : 0
 
+  if (!loaded) return <div className="card h-96 animate-pulse" />
+
   return (
     <div>
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-sm font-semibold text-ink-soft">{greeting()}, {user.name}</p>
           <h1 className="mt-1 text-3xl font-extrabold text-leaf-900 sm:text-4xl">
-            {soon.length > 0 ? (
+            {items.length === 0 ? (
+              'Let’s fill your kitchen'
+            ) : soon.length > 0 ? (
               <>
                 {soon.length} {soon.length === 1 ? 'thing needs' : 'things need'} cooking <span className="text-tomato-500">soon</span>
               </>
@@ -87,7 +93,7 @@ export default function Home() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-semibold">{i.name}</div>
                     <div className="text-xs text-ink-faint">
-                      {i.quantity} {i.unit} · {i.storage}
+                      {i.quantity} {unitLabel(i.quantity, i.unit)} · {i.storage}
                     </div>
                   </div>
                   <ExpiryBadge expiryDate={i.expiryDate} />
@@ -109,6 +115,9 @@ export default function Home() {
               More recipes <ArrowRight size={14} />
             </Link>
           </div>
+          {recipes.length === 0 && (
+            <p className="card p-5 text-sm text-ink-soft">Add a few things you have at home and we’ll suggest what to cook with them.</p>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             {recipes.slice(0, 4).map((r) => (
               <RecipeCard key={r.id} r={r} compact fav={favs.includes(r.id)} onFav={async (id) => setFavs(await api.toggleFavourite(id))} />
